@@ -135,7 +135,7 @@ The extension provides Dev Services support that automatically starts a NATS ser
 
 ### Client Thread Pool
 
-Each `Client` owns a thread pool (`ClientThreadPool`), configured per datasource with `quarkus.messaging.nats.thread-pool.*` (`ThreadPoolConfiguration`) and shut down in `Client.close()`. All blocking client calls (publish, `next`/`fetch`, stream/consumer/KV/object store operations) run on it via `Context.threadPool()`. It is a jboss-threads `EnhancedQueueExecutor`, or a virtual thread per task when `thread-pool.virtual-threads=true`. Exceptions: the NATS connection's internal executor (`Options.executor`) uses the injected Quarkus `ExecutorService`, and `subscribe(...)` loops use dedicated single-thread executors.
+Each `Client` owns a thread pool (`ClientThreadPool`), configured per datasource with `quarkus.messaging.nats.thread-pool.*` (`ThreadPoolConfiguration`) and shut down in `Client.close()`. All blocking client calls (publish, `next`/`fetch`, stream/consumer/KV/object store operations) run on it via `Context.threadPool()`. It is a jboss-threads `EnhancedQueueExecutor`, or a virtual thread per task when `thread-pool.virtual-threads=true`. The NATS connection never uses that pool or Quarkus's global `ExecutorService` bean: `AbstractClientFactory` gives `Options.executor` a dedicated `ConnectionExecutor` (a cached thread pool of daemon threads, `Executors.newCachedThreadPool`, since `newThreadPerTaskExecutor` needs Java 21; `client/runtime/.../client/connection/ConnectionExecutor.java`), which `ClientImpl.close()` shuts down right after `connection.close()` and before the client pool. This keeps jnats's permanently running socket reader and writer loops off the global pool, which Quarkus shuts down early in the shutdown sequence and which would otherwise not terminate before the client is closed, and off JVM exit. The `subscribe(...)` loops use dedicated single-thread executors.
 
 ### GraalVM Native Support
 
@@ -164,8 +164,8 @@ The connector implements `HealthReporter` and reports both liveness and readines
 
 ## Technology Stack
 
-- **Quarkus**: 4.0.0.Beta1
-- **Java**: 21 (minimum, `maven.compiler.release`)
+- **Quarkus**: 3.40.2
+- **Java**: 17 (minimum, `maven.compiler.release`)
 - **NATS Java Client**: 2.27.0
 - **SmallRye Reactive Messaging**: Provided by Quarkus BOM
 - **OpenTelemetry**: For distributed tracing

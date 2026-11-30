@@ -1,13 +1,12 @@
 package io.quarkiverse.reactive.messaging.nats.jetstream.client;
 
-import java.util.concurrent.ExecutorService;
-
 import org.jspecify.annotations.NonNull;
 
 import io.nats.client.Nats;
 import io.nats.client.Options;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.configuration.ThreadPoolConfiguration;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.connection.ConnectionConfiguration;
+import io.quarkiverse.reactive.messaging.nats.jetstream.client.connection.ConnectionExecutor;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.connection.ConnectionListener;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.connection.ErrorListener;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.connection.NativeConnection;
@@ -18,15 +17,23 @@ abstract class AbstractClientFactory implements ClientFactory {
     @Override
     public @NonNull Client create(@NonNull final ConnectionConfiguration configuration,
             @NonNull final ThreadPoolConfiguration threadPoolConfiguration,
-            @NonNull Serializer serializer,
-            @NonNull final ExecutorService executorService) throws ClientException {
+            @NonNull Serializer serializer) throws ClientException {
         ClientThreadPool threadPool = null;
+        ConnectionExecutor connectionExecutor = null;
+        NativeConnection connection = null;
         try {
             threadPool = ClientThreadPool.of(threadPoolConfiguration);
-            final var connection = NativeConnection
-                    .of(Nats.connect(createConnectionOptions(configuration, executorService)));
-            return create(connection, threadPool, serializer);
+            connectionExecutor = ConnectionExecutor.of();
+            connection = NativeConnection
+                    .of(Nats.connect(createConnectionOptions(configuration, connectionExecutor)));
+            return create(connection, threadPool, serializer, connectionExecutor);
         } catch (Exception e) {
+            if (connection != null) {
+                closeConnection(connection);
+            }
+            if (connectionExecutor != null) {
+                connectionExecutor.close();
+            }
             if (threadPool != null) {
                 threadPool.close();
             }
@@ -36,10 +43,23 @@ abstract class AbstractClientFactory implements ClientFactory {
 
     abstract @NonNull Client create(@NonNull final NativeConnection connection,
             @NonNull final ClientThreadPool threadPool,
-            @NonNull Serializer serializer);
+            @NonNull Serializer serializer,
+            @NonNull final ConnectionExecutor connectionExecutor);
 
-    private Options createConnectionOptions(ConnectionConfiguration configuration, ExecutorService executorService)
-            throws Exception {
+    /**
+     * Stops the reader and writer loops of a connection that failed to start up, so that the executor running them
+     * can be shut down without interrupting them. The failure that caused this is already being reported, so a failure
+     * to close is not reported as well.
+     */
+    private static void closeConnection(@NonNull NativeConnection connection) {
+        try {
+            connection.close();
+        } catch (Exception ignoredFailure) {
+        }
+    }
+
+    private Options createConnectionOptions(ConnectionConfiguration configuration,
+            ConnectionExecutor connectionExecutor) throws Exception {
         final var optionsBuilder = new Options.Builder();
         optionsBuilder.servers(configuration.servers().toArray(new String[0]));
         optionsBuilder.maxReconnects(configuration.maximumReconnects());
@@ -55,7 +75,7 @@ abstract class AbstractClientFactory implements ClientFactory {
             optionsBuilder.tlsVerifyHostname(configuration.tlsVerifyHostname());
         }
         configuration.tlsAlgorithm().ifPresent(optionsBuilder::tlsAlgorithm);
-        optionsBuilder.executor(executorService);
+        optionsBuilder.executor(connectionExecutor.executorService());
         configuration.inboxPrefix().ifPresent(optionsBuilder::inboxPrefix);
         return optionsBuilder.build();
     }
