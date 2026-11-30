@@ -4,7 +4,6 @@ import static io.quarkiverse.reactive.messaging.nats.jetstream.client.configurat
 
 import java.util.LinkedHashSet;
 import java.util.Set;
-import java.util.concurrent.ExecutorService;
 
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.inject.Default;
@@ -167,7 +166,6 @@ class NatsClientProcessor {
                     .addInjectionPoint(ClassType.create(Serializer.class))
                     .addInjectionPoint(ClassType.create(TracerFactory.class))
                     .addInjectionPoint(ClassType.create(Vertx.class))
-                    .addInjectionPoint(ClassType.create(ExecutorService.class))
                     .param(ClientBeanCreator.DATASOURCE_PARAM, datasource)
                     .creator(ClientBeanCreator.class)
                     .destroyer(ClientBeanDestroyer.class);

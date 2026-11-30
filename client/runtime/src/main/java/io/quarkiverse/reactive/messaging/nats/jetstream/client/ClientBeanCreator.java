@@ -3,7 +3,6 @@ package io.quarkiverse.reactive.messaging.nats.jetstream.client;
 import static io.quarkiverse.reactive.messaging.nats.jetstream.client.configuration.ClientConfiguration.DEFAULT_DATASOURCE;
 
 import java.util.Optional;
-import java.util.concurrent.ExecutorService;
 
 import org.jspecify.annotations.NonNull;
 
@@ -35,8 +34,7 @@ public class ClientBeanCreator implements BeanCreator<Client> {
         return clientFactory.create(
                 connectionConfigurationMapper.map(configuration.connection()),
                 configuration.threadPool(),
-                context.getInjectedReference(Serializer.class),
-                context.getInjectedReference(ExecutorService.class));
+                context.getInjectedReference(Serializer.class));
     }
 
     private @NonNull DataSourceConfiguration dataSourceConfiguration(@NonNull ClientConfiguration configuration,
