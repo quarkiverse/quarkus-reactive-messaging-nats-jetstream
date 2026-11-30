@@ -4,6 +4,7 @@ import java.time.Duration;
 
 import org.jspecify.annotations.NonNull;
 
+import io.quarkiverse.reactive.messaging.nats.jetstream.client.connection.ConnectionExecutor;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.connection.NativeConnection;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.consumer.Consumer;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.consumer.ConsumerManagement;
@@ -25,6 +26,7 @@ class ClientImpl implements Client {
     private final NativeConnection connection;
     private final Context context;
     private final ClientThreadPool threadPool;
+    private final ConnectionExecutor connectionExecutor;
     private final Publisher publisher;
     private final Consumer consumer;
     private final StreamManagement streamManagement;
@@ -34,11 +36,13 @@ class ClientImpl implements Client {
     ClientImpl(@NonNull NativeConnection connection,
             @NonNull Context context,
             @NonNull ClientThreadPool threadPool,
+            @NonNull ConnectionExecutor connectionExecutor,
             @NonNull TracerFactory tracerFactory,
             @NonNull Serializer serializer) {
         this.connection = connection;
         this.context = context;
         this.threadPool = threadPool;
+        this.connectionExecutor = connectionExecutor;
         this.publisher = new PublisherImpl(connection, context, serializer, tracerFactory);
         this.consumer = new ConsumerImpl(connection, context, serializer, tracerFactory);
         this.streamManagement = new StreamManagementImpl(connection, context);
@@ -157,6 +161,10 @@ class ClientImpl implements Client {
                 connection.close();
             }
         } finally {
+            // the connection is closed first, so its reader and writer loops have delivered their last message and
+            // shutting down the executor running them does not interrupt work in flight; the client's own pool comes
+            // last, since closing it waits for the tasks that were already running on it
+            connectionExecutor.close();
             threadPool.close();
         }
     }
