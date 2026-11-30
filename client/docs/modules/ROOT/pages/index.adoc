@@ -242,6 +242,11 @@ run on this pool: publishing a message (sending it and waiting for the JetStream
 and managing streams, consumers, key-value stores and object stores. They therefore do not take the threads of the
 Quarkus worker pool. Threads are started on demand up to the maximum size before tasks are queued.
 
+The connection to NATS gets its own executor as well, a cached thread pool of daemon threads, shut down right
+after the connection is closed when the client is closed. It runs the machinery inside the connection, that is the
+socket reader and writer loops, the inbox dispatcher, callbacks, and reconnection attempts, which live for the whole
+life of the client, so they do not take threads of the Quarkus worker pool either and they never prevent JVM exit.
+
 Alternatively, with `quarkus.messaging.nats.thread-pool.virtual-threads=true`, every blocking call runs on a new
 virtual thread. The pool then has no size limit and no queue, so the size, queue and keep alive properties are
 ignored. Virtual threads require Java 21 or later. On older Java versions a warning is logged and the pooled
