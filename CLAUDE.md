@@ -164,7 +164,7 @@ The connector implements `HealthReporter` and reports both liveness and readines
 
 ## Technology Stack
 
-- **Quarkus**: 4.0.0.Beta1
+- **Quarkus**: 3.40.2
 - **Java**: 17 (minimum, `maven.compiler.release`)
 - **NATS Java Client**: 2.27.0
 - **SmallRye Reactive Messaging**: Provided by Quarkus BOM
