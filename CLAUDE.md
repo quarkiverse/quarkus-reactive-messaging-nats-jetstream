@@ -123,7 +123,7 @@ Named datasources repeat levels 1-3 under `quarkus.messaging.nats.data-sources.[
 ### Testing Strategy
 
 - **client/runtime/src/test/**: Unit tests of the client (tracing, configuration mapping)
-- **client/deployment/src/test/**: Client tests against a NATS Testcontainer (`ClientTest`), and tests that start a Quarkus application with only the client extension (no Reactive Messaging). The NATS container used by Dev Services and these tests is `JetStreamContainer` in `client/deployment`
+- **client/deployment/src/test/**: Tests that start a Quarkus application with only the client extension (no Reactive Messaging) and use the `Client` against Dev Services (prior art: `ClientExtensionTest`; `LogCapture` captures logs while the app runs). The NATS container used by Dev Services and these tests is `JetStreamContainer` in `client/deployment`
 - **messaging/deployment/src/test/**: Unit tests that start a Quarkus application with the extension
 - **client/integration-tests/src/test/**: Integration tests of the client extension without Reactive Messaging (JVM and Native)
 - **messaging/integration-tests/src/test/**: Integration tests using the full extension (JVM and Native)
@@ -136,7 +136,13 @@ The extension provides Dev Services support that automatically starts a NATS ser
 
 ### Client Thread Pool
 
-Each `Client` owns a thread pool (`ClientThreadPool`), configured per datasource with `quarkus.messaging.nats.thread-pool.*` (`ThreadPoolConfiguration`) and shut down in `Client.close()`. All blocking client calls (publish, `next`/`fetch`, stream/consumer/KV/object store operations) run on it via `Context.threadPool()`. It is a jboss-threads `EnhancedQueueExecutor`, or a virtual thread per task when `thread-pool.virtual-threads=true`. The NATS connection never uses that pool or Quarkus's global `ExecutorService` bean: `AbstractClientFactory` gives `Options.executor` a dedicated `ConnectionExecutor` (thread-per-task with daemon threads, `client/runtime/.../client/connection/ConnectionExecutor.java`), which `ClientImpl.close()` shuts down after the connection and before the client pool. `ClientImpl.close()` is bounded by `connection.drain-timeout`: it stops the client pool accepting work and waits for in-flight work, drains and closes the connection, then closes the connection executor (waiting before interrupting) and finally the pool. Every `Client` is created and connected at startup by `JetStreamResourceInitializer`, on its own new Vert.x event loop context (never the caller's). Connection errors go to the `io.nats.client.ErrorListener` bean qualified with `@Identifier("<datasource>")`, or else to `ErrorListenerImpl`, which logs at warn. This keeps jnats's permanently running socket reader and writer loops off the global pool, which Quarkus shuts down early in the shutdown sequence and which would otherwise not terminate before the client is closed, and off JVM exit. The `subscribe(...)` loops use dedicated single-thread executors.
+Each `Client` owns a thread pool (`ClientThreadPool`), configured per datasource with `quarkus.messaging.nats.thread-pool.*` (`ThreadPoolConfiguration`) and shut down in `Client.close()`. All blocking client calls (publish, `next`/`fetch`, sync acks, push subscription binding, stream/consumer/KV/object store operations) run on it via `Context.threadPool()`. It is a jboss-threads `EnhancedQueueExecutor`, or a virtual thread per task when `thread-pool.virtual-threads=true`. The `subscribe(...)` pull loops use dedicated single-thread executors.
+
+The NATS connection never uses that pool or Quarkus's global `ExecutorService` bean: `AbstractClientFactory` gives `Options.executor` a dedicated `ConnectionExecutor` (thread-per-task with daemon threads, `client/runtime/.../client/connection/ConnectionExecutor.java`). This keeps jnats's permanently running socket reader and writer loops off the global pool, which Quarkus shuts down early in the shutdown sequence and which would otherwise not terminate before the client is closed, and off JVM exit.
+
+`ClientImpl.close()` is bounded by `connection.drain-timeout`: it waits at most half of it for in-flight client pool work (the pool keeps accepting work, so sync acks still run), drains the connection with the rest, closes the connection, then closes the connection executor (waiting before interrupting) and finally the pool.
+
+Every `Client` is created and connected at startup by `JetStreamResourceInitializer`, on its own new Vert.x event loop context (never the caller's). Connection errors go to the `io.nats.client.ErrorListener` bean qualified with `@Identifier("<datasource>")`, or else to `ErrorListenerImpl`, which logs at warn. Missed idle heartbeats fail only push subscriptions made with `subscribeFailingOnMissedHeartbeats` (the request/reply reply consumer, `reply.idle-heartbeat`), through `HeartbeatAlarms`.
 
 ### GraalVM Native Support
 
@@ -158,6 +164,8 @@ The build uses several annotation processors:
 **Outgoing channels** require:
 - `stream`: The JetStream stream name
 - `subject`: The subject to publish to
+
+Optional channel settings with behavioural impact: incoming `ack-mode` (sync default, async), `failure-strategy` (nak default, term, fail; also applied to messages whose payload type cannot be resolved, while undeserializable payloads are always terminated), `retry-backoff`/`retry-max-backoff`; outgoing `max-inflight` (default 1: publishes in send order), `reply.route` (default true), and for request/reply `reply.idle-heartbeat`. Client-level: `connection.drain-timeout`, build-time `quarkus.messaging.nats.allowed-payload-types` (type-header allow-list).
 
 ### Health Checks
 
