@@ -70,7 +70,7 @@ public class PublishHeadersTest {
     }
 
     @Test
-    void subjectSetInPublishHeadersWinsOverTheReplySubject() {
+    void replySubjectWinsOverTheSubjectSetInPublishHeaders() {
         final var received = receiveRequest("forward", "publish-headers.replies");
         final var headers = PublishHeaders.of();
         headers.setSubject("publish-headers.forwarded");
@@ -79,7 +79,8 @@ public class PublishHeadersTest {
                 Message.of("forwarded", received.getMetadata().with(headers)), STREAM, "publish-headers.*")
                 .await().atMost(TIMEOUT);
 
-        assertThat(storedSubject(published)).isEqualTo("publish-headers.forwarded");
+        // As in 4.0.2: a propagated reply subject routes the message, whatever the publish headers say
+        assertThat(storedSubject(published)).isEqualTo("publish-headers.replies");
     }
 
     private Message<String> receiveRequest(String payload, String replySubject) {
