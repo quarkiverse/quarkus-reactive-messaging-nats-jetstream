@@ -21,7 +21,6 @@ import io.quarkiverse.reactive.messaging.nats.jetstream.client.store.configurati
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.store.configuration.ObjectStoreConfiguration;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.stream.configuration.StreamConfiguration;
 import io.quarkus.runtime.StartupEvent;
-import io.smallrye.common.annotation.Identifier;
 import lombok.extern.jbosslog.JBossLog;
 
 /**
@@ -44,13 +43,16 @@ public class JetStreamResourceInitializer {
     }
 
     void onStart(@Observes @Priority(Interceptor.Priority.LIBRARY_BEFORE - 1) StartupEvent event) {
-        addJetstreamResources(DEFAULT_DATASOURCE, configuration);
+        // An application using only named datasources leaves the default datasource without a connection
+        if (Datasources.hasConnection(configuration) || Datasources.hasResources(configuration)) {
+            addJetstreamResources(DEFAULT_DATASOURCE, configuration);
+        }
         configuration.namedDatasource().forEach(this::addJetstreamResources);
     }
 
     private void addJetstreamResources(String datasource, DataSourceConfiguration configuration) {
+        final var client = Datasources.client(clients, datasource);
         try {
-            final var client = clients.select(Identifier.Literal.of(datasource)).get();
             addStreamsIfAbsent(client, configuration.streams().values());
             addConsumersIfAbsent(client, configuration.consumers().values());
             addKeyValuesIfAbsent(client, configuration.keyValues().values());

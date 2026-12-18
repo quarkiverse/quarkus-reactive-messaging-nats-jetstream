@@ -10,8 +10,8 @@ import org.eclipse.microprofile.config.Config;
 import org.jspecify.annotations.NonNull;
 
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.Client;
+import io.quarkiverse.reactive.messaging.nats.jetstream.client.Datasources;
 import io.quarkiverse.reactive.messaging.nats.jetstream.connector.configuration.PublisherChannelConfigurationFactory;
-import io.smallrye.reactive.messaging.providers.helpers.CDIUtils;
 
 @ApplicationScoped
 public class MessageSubscriberProcessorFactory {
@@ -28,7 +28,7 @@ public class MessageSubscriberProcessorFactory {
         final var channelConfiguration = publisherChannelConfigurationFactory.create(configuration);
         return new MessageSubscriberProcessor<>(
                 channelConfiguration,
-                CDIUtils.getInstanceById(clients, channelConfiguration.datasource().orElse(DEFAULT_DATASOURCE)).get());
+                Datasources.client(clients, channelConfiguration.datasource().orElse(DEFAULT_DATASOURCE)));
     }
 
 }
