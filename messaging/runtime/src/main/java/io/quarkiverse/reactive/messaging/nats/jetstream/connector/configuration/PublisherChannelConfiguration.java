@@ -64,6 +64,16 @@ public interface PublisherChannelConfiguration extends ChannelConfiguration {
     Optional<Duration> replyInactiveThreshold();
 
     /**
+     * The idle heartbeat of the reply consumer in a request-reply interaction. Missed heartbeats reset the reply
+     * subscription, so that a reply consumer the server removed (for example during a long disconnect) is recreated.
+     *
+     * @return the idle heartbeat period, or empty when the reply consumer has no idle heartbeat
+     */
+    default @NonNull Optional<Duration> replyIdleHeartbeat() {
+        return Optional.empty();
+    }
+
+    /**
      * Retrieves the {@code CorrelationIdHandler} associated with the publisher channel configuration.
      * The {@code CorrelationIdHandler} is responsible for generating and parsing correlation IDs
      * used to match requests with their corresponding replies in a request-reply interaction.
