@@ -157,6 +157,31 @@ public class PullReceiveTest {
     }
 
     @Test
+    void cancelledFetchNaksTheMessagesItTookButDidNotDeliver() throws Exception {
+        final var subject = subject();
+        final var consumer = consumer(subject);
+        for (int i = 1; i <= 5; i++) {
+            publish(new Data(String.valueOf(i)), subject);
+        }
+
+        // Takes the first message and cancels the fetch, which pulled a batch of up to 10 messages
+        final var first = client.fetch(STREAM, consumer, Duration.ofSeconds(5), 10, Data.class)
+                .select().first().collect().first().await().atMost(TIMEOUT);
+        assertThat(first.getPayload()).isEqualTo(new Data("1"));
+        ack(first);
+        // The others are redelivered right away, not after the ack wait nor once the pull of the fetch expires
+        final var redelivered = new CopyOnWriteArrayList<Data>();
+        Awaitility.await().atMost(Duration.ofSeconds(3)).until(() -> {
+            client.fetch(STREAM, consumer, Duration.ofMillis(300), 10, Data.class)
+                    .onItem().call(message -> Uni.createFrom().completionStage(message.ack()))
+                    .subscribe().asStream()
+                    .forEach(message -> redelivered.add(message.getPayload()));
+            return redelivered.size() >= 4;
+        });
+        assertThat(redelivered).containsExactlyInAnyOrder(new Data("2"), new Data("3"), new Data("4"), new Data("5"));
+    }
+
+    @Test
     void pushSubscribeToAMissingConsumerFailsWithConsumerNotFound() {
         final var missing = "missing-" + UUID.randomUUID();
 

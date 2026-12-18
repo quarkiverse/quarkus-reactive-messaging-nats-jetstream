@@ -1,8 +1,11 @@
 package io.quarkiverse.reactive.messaging.nats.jetstream.client;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Function;
@@ -29,6 +32,7 @@ import lombok.extern.jbosslog.JBossLog;
 @JBossLog
 class ConsumerImpl implements Consumer {
     private static final String BYTE_ARRAY_TYPE = byte[].class.getName();
+    private static final byte[] NAK = "-NAK".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
     private final NativeConnection connection;
     private final Context context;
     private final Serializer serializer;
@@ -147,11 +151,14 @@ class ConsumerImpl implements Consumer {
             @NonNull final Duration timeout,
             final int batchSize,
             @NonNull final Deserializer<T> deserializer) {
-        final var messages = pullSubscription(subscription(stream, consumer),
-                subscription -> fetch(subscription, timeout, batchSize));
-        return receive(messages, receiveTracer, deserializer, this::terminate)
-                .runSubscriptionOn(threadPool())
-                .emitOn(this::runOnContext);
+        return Multi.createFrom().deferred(() -> {
+            final var undelivered = new Undelivered();
+            final var messages = pullSubscription(subscription(stream, consumer), undelivered,
+                    subscription -> fetch(subscription, timeout, batchSize, undelivered));
+            return undelivered.track(receive(messages, receiveTracer, deserializer, undelivered.settling(this::terminate))
+                    .runSubscriptionOn(threadPool())
+                    .emitOn(this::runOnContext));
+        });
     }
 
     private <T> @NonNull Multi<Message<T>> subscribe(@NonNull final String stream,
@@ -163,13 +170,16 @@ class ConsumerImpl implements Consumer {
         // the worker thread is created per subscription, so the result can be retried and subscribed to again
         return Multi.createFrom().deferred(() -> {
             final var executorService = Executors.newSingleThreadExecutor(ConsumerWorkerThread::new);
+            final var undelivered = new Undelivered();
             final var messages = pullSubscription(subscription(stream, consumer).runSubscriptionOn(executorService),
+                    undelivered,
                     subscription -> Multi.createBy().repeating()
                             .uni(() -> Uni.createFrom().item(42).runSubscriptionOn(executorService))
                             .whilst(v -> true)
-                            .onItem().transformToMultiAndConcatenate(v -> fetch(subscription, timeout, batchSize)));
-            return receive(messages, processTracer, deserializer, onFailure)
-                    .emitOn(this::runOnContext)
+                            .onItem()
+                            .transformToMultiAndConcatenate(v -> fetch(subscription, timeout, batchSize, undelivered)));
+            return undelivered.track(receive(messages, processTracer, deserializer, undelivered.settling(onFailure))
+                    .emitOn(this::runOnContext))
                     .onTermination().invoke(executorService::shutdown);
         });
     }
@@ -272,9 +282,10 @@ class ConsumerImpl implements Consumer {
      * complete, fail or are cancelled, so that no subscription is left behind on the connection.
      */
     private @NonNull Multi<Message<byte[]>> pullSubscription(@NonNull final Uni<PullSubscription> subscription,
+            @NonNull final Undelivered undelivered,
             @NonNull final Function<PullSubscription, Multi<Message<byte[]>>> messages) {
         return Multi.createFrom().resourceFromUni(() -> subscription, messages)
-                .withFinalizer(this::release);
+                .withFinalizer((java.util.function.Consumer<PullSubscription>) pulled -> release(pulled, undelivered));
     }
 
     /**
@@ -299,8 +310,45 @@ class ConsumerImpl implements Consumer {
         }
     }
 
-    private void release(@NonNull final PullSubscription subscription) {
+    /**
+     * Releases a pull subscription: takes the messages the server already delivered to it but the receive did not take
+     * (a pull asks for a whole batch), unsubscribes it, so that the server stops delivering to it, and then naks those
+     * messages, and, when the receive was cancelled, the ones it took but did not deliver, so that they are redelivered
+     * right away instead of after the ack wait. Nacking before unsubscribing would redeliver them to the same pull.
+     */
+    private void release(@NonNull final PullSubscription subscription, @NonNull final Undelivered undelivered) {
+        final var buffered = new ArrayList<io.nats.client.Message>();
+        try {
+            io.nats.client.Message message;
+            while ((message = subscription.subscription().nextMessage(Duration.ofMillis(1))) != null) {
+                if (!message.isStatusMessage()) {
+                    buffered.add(message);
+                }
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (RuntimeException e) {
+            // the connection or the subscription may already be closed, or the pull ended
+            log.debugf(e, "Stopped taking the messages of a released pull subscription: %s", e.getMessage());
+        }
         unsubscribe(subscription.subscription());
+        buffered.forEach(this::nakUnbound);
+        undelivered.release(this::nakUnbound);
+    }
+
+    /**
+     * Naks a message whose subscription was unsubscribed, which unbinds the message from the connection, so that
+     * {@code nak()} of the NATS client fails: the nak is published to the message's reply subject directly.
+     */
+    @SuppressWarnings("resource")
+    private void nakUnbound(final io.nats.client.@NonNull Message message) {
+        try {
+            if (message.getReplyTo() != null) {
+                connection().publish(message.getReplyTo(), NAK);
+            }
+        } catch (RuntimeException e) {
+            log.debugf(e, "Failed to nak a message of a released pull subscription: %s", e.getMessage());
+        }
     }
 
     private void unsubscribe(@NonNull final NativeSubscription subscription) {
@@ -356,7 +404,8 @@ class ConsumerImpl implements Consumer {
     private @NonNull Multi<Message<byte[]>> fetch(
             @NonNull final PullSubscription subscription,
             @Nullable final Duration timeout,
-            final int batchSize) {
+            final int batchSize,
+            @NonNull final Undelivered undelivered) {
         return Multi.createFrom().emitter(emitter -> {
             try {
                 final var iterator = subscription.subscription().iterate(batchSize, timeout);
@@ -366,6 +415,7 @@ class ConsumerImpl implements Consumer {
                         nak(message);
                         return;
                     }
+                    undelivered.taken(message);
                     emitter.emit(io.quarkiverse.reactive.messaging.nats.jetstream.client.message.Message.of(
                             NativeMessage.of(message),
                             context,
@@ -389,6 +439,56 @@ class ConsumerImpl implements Consumer {
             message.nak();
         } catch (RuntimeException e) {
             log.debugf(e, "Failed to nak a message of a cancelled fetch: %s", e.getMessage());
+        }
+    }
+
+    /**
+     * The messages a pull receive took from its subscription but has not delivered to its subscriber yet, waiting in
+     * the buffers of the receive pipeline. When the subscriber cancels, they are nacked, so that they are redelivered
+     * right away instead of after the consumer's ack wait.
+     */
+    private static final class Undelivered {
+        private final Map<Long, io.nats.client.Message> messages = new ConcurrentHashMap<>();
+        private volatile boolean cancelled;
+
+        void taken(final io.nats.client.@NonNull Message message) {
+            messages.put(message.metaData().consumerSequence(), message);
+        }
+
+        void settled(@NonNull final Message<?> message) {
+            message.getMetadata(MessageMetadata.class)
+                    .ifPresent(metadata -> messages.remove(metadata.consumerSequence()));
+        }
+
+        /**
+         * @return the handler, also marking the message it handles as settled
+         */
+        @NonNull
+        ReceiveFailureHandler settling(@NonNull final ReceiveFailureHandler onFailure) {
+            return (message, failure) -> {
+                settled(message);
+                onFailure.handle(message, failure);
+            };
+        }
+
+        /**
+         * Marks each message reaching the subscriber as delivered, and notes a cancellation, so that releasing the pull
+         * subscription naks the undelivered messages.
+         */
+        <T> @NonNull Multi<Message<T>> track(@NonNull final Multi<Message<T>> received) {
+            return received.onItem().invoke(this::settled)
+                    .onCancellation().invoke(() -> cancelled = true);
+        }
+
+        /**
+         * Naks the undelivered messages if the receive was cancelled; otherwise they are still on their way to the
+         * subscriber.
+         */
+        void release(final java.util.function.@NonNull Consumer<io.nats.client.Message> nak) {
+            if (cancelled) {
+                messages.values().forEach(nak);
+                messages.clear();
+            }
         }
     }
 
