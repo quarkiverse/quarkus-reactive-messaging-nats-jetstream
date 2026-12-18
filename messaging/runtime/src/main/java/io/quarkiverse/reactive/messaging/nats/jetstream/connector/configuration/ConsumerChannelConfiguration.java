@@ -53,6 +53,13 @@ public interface ConsumerChannelConfiguration extends ChannelConfiguration {
     Duration timeout();
 
     /**
+     * @return what the channel does with a message the application nacks
+     */
+    default @NonNull FailureStrategy failureStrategy() {
+        return FailureStrategy.NAK;
+    }
+
+    /**
      * Retrieves the name of the consumer associated with the current consumer channel configuration.
      * If the consumer name is not configured, this method will throw an {@code IllegalArgumentException}.
      *

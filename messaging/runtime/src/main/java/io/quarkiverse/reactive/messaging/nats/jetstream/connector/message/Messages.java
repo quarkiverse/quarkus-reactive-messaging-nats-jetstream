@@ -1,6 +1,7 @@
 package io.quarkiverse.reactive.messaging.nats.jetstream.connector.message;
 
 import java.util.ArrayList;
+import java.util.function.Consumer;
 
 import org.eclipse.microprofile.reactive.messaging.Message;
 import org.eclipse.microprofile.reactive.messaging.Metadata;
@@ -8,6 +9,7 @@ import org.jspecify.annotations.NonNull;
 
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.ContextMetadata;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.tracing.TraceContextMetadata;
+import io.quarkiverse.reactive.messaging.nats.jetstream.connector.configuration.FailureStrategy;
 import io.smallrye.reactive.messaging.TracingMetadata;
 import io.smallrye.reactive.messaging.providers.locals.LocalContextMetadata;
 
@@ -27,7 +29,24 @@ public final class Messages {
      */
     public static <T> @NonNull Message<T> incoming(
             io.quarkiverse.reactive.messaging.nats.jetstream.client.message.@NonNull Message<T> message) {
-        return new IncomingMessage<>(message, toMessaging(message.getMetadata()));
+        return incoming(message, FailureStrategy.NAK, reason -> {
+        });
+    }
+
+    /**
+     * @param message a message received by the client; must not be null
+     * @param failureStrategy what nacking the message does; must not be null
+     * @param failChannel fails the channel, for the {@link FailureStrategy#FAIL} strategy; must not be null
+     * @return the message as a Reactive Messaging message, carrying {@link IncomingMessageMetadata}; acknowledging it
+     *         acknowledges the received message
+     */
+    public static <T> @NonNull Message<T> incoming(
+            io.quarkiverse.reactive.messaging.nats.jetstream.client.message.@NonNull Message<T> message,
+            @NonNull FailureStrategy failureStrategy,
+            @NonNull Consumer<Throwable> failChannel) {
+        return new IncomingMessage<>(message,
+                toMessaging(message.getMetadata()).with(new IncomingMessageMetadataImpl(message)),
+                failureStrategy, failChannel);
     }
 
     /**

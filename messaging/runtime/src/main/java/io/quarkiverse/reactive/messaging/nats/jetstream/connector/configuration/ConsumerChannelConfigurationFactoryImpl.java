@@ -33,6 +33,7 @@ public class ConsumerChannelConfigurationFactoryImpl implements ConsumerChannelC
                 .batchSize(channelConfig.getBatchSize())
                 .timeout(Duration.ofMillis(channelConfig.getTimeout()))
                 .payloadType(channelConfig.getPayloadType().map(this::loadClass))
+                .failureStrategy(FailureStrategy.of(channelConfig.getFailureStrategy(), channel))
                 .build();
     }
 

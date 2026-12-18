@@ -35,6 +35,7 @@ import io.smallrye.reactive.messaging.providers.helpers.CDIUtils;
 @ConnectorAttribute(name = "batch-size", description = "The batch size", direction = INCOMING, type = "int", defaultValue = "100")
 @ConnectorAttribute(name = "timeout", description = "The timeout in milliseconds for pulling messages", direction = INCOMING, type = "Long", defaultValue = "1000")
 @ConnectorAttribute(name = "retry-backoff", description = "The retry backoff in milliseconds for retry processing messages", direction = INCOMING_AND_OUTGOING, type = "Long")
+@ConnectorAttribute(name = "failure-strategy", description = "What to do with a message the application nacks: 'nak' redelivers it, 'term' terminates it, 'fail' naks it and fails the channel. With 'fail', a message that cannot be deserialized, or whose payload type cannot be resolved, also fails the channel; otherwise it is terminated", direction = INCOMING, type = "String", defaultValue = "nak")
 @ConnectorAttribute(name = "datasource", description = "The name of the datasource", direction = INCOMING_AND_OUTGOING, type = "String")
 @ConnectorAttribute(name = "reply.subject", description = "The subject on which replies are expected when using JetStreamRequestReply. Defaults to the channel subject with '.replies' appended.", direction = OUTGOING, type = "String")
 @ConnectorAttribute(name = "reply.timeout", description = "How long to wait for a reply in milliseconds when using JetStreamRequestReply", direction = OUTGOING, type = "Long", defaultValue = "5000")

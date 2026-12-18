@@ -15,5 +15,6 @@ public record ConsumerChannelConfigurationImpl(@NonNull String name,
         @NonNull Optional<String> consumer,
         @NonNull Optional<Class<?>> payloadType,
         @NonNull Integer batchSize,
-        @NonNull Duration timeout) implements ConsumerChannelConfiguration {
+        @NonNull Duration timeout,
+        @NonNull FailureStrategy failureStrategy) implements ConsumerChannelConfiguration {
 }
