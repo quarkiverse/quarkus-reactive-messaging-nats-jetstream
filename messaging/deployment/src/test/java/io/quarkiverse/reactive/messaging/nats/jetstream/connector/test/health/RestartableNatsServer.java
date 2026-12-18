@@ -42,11 +42,11 @@ public final class RestartableNatsServer {
         return "nats://localhost:" + System.getProperty(portProperty());
     }
 
-    void stopServer() {
+    public void stopServer() {
         DockerClientFactory.instance().client().stopContainerCmd(id()).exec();
     }
 
-    void startServer() {
+    public void startServer() {
         DockerClientFactory.instance().client().startContainerCmd(id()).exec();
     }
 

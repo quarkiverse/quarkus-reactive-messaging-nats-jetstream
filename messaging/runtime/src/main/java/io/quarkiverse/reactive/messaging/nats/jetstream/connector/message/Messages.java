@@ -6,6 +6,7 @@ import org.eclipse.microprofile.reactive.messaging.Message;
 import org.eclipse.microprofile.reactive.messaging.Metadata;
 import org.jspecify.annotations.NonNull;
 
+import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.AcknowledgeMode;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.ContextMetadata;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.tracing.TraceContextMetadata;
 import io.smallrye.reactive.messaging.TracingMetadata;
@@ -27,7 +28,18 @@ public final class Messages {
      */
     public static <T> @NonNull Message<T> incoming(
             io.quarkiverse.reactive.messaging.nats.jetstream.client.message.@NonNull Message<T> message) {
-        return new IncomingMessage<>(message, toMessaging(message.getMetadata()));
+        return incoming(message, AcknowledgeMode.SYNC);
+    }
+
+    /**
+     * @param message a message received by the client; must not be null
+     * @param ackMode how acknowledging the message acknowledges the received message; must not be null
+     * @return the message as a Reactive Messaging message; acknowledging it acknowledges the received message
+     */
+    public static <T> @NonNull Message<T> incoming(
+            io.quarkiverse.reactive.messaging.nats.jetstream.client.message.@NonNull Message<T> message,
+            @NonNull AcknowledgeMode ackMode) {
+        return new IncomingMessage<>(message, toMessaging(message.getMetadata()), ackMode);
     }
 
     /**
