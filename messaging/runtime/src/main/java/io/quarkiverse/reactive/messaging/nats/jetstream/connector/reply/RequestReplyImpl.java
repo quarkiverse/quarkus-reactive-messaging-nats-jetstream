@@ -18,6 +18,7 @@ import jakarta.enterprise.inject.Instance;
 import org.eclipse.microprofile.reactive.messaging.Message;
 
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.Client;
+import io.quarkiverse.reactive.messaging.nats.jetstream.client.Datasources;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.PublishException;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.consumer.api.Consumer;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.MessageHeaders;
@@ -30,7 +31,6 @@ import io.smallrye.mutiny.tuples.Tuple2;
 import io.smallrye.mutiny.unchecked.Unchecked;
 import io.smallrye.reactive.messaging.EmitterConfiguration;
 import io.smallrye.reactive.messaging.providers.extension.MutinyEmitterImpl;
-import io.smallrye.reactive.messaging.providers.helpers.CDIUtils;
 import lombok.extern.jbosslog.JBossLog;
 
 /**
@@ -263,7 +263,7 @@ public class RequestReplyImpl<Req, Rep> extends MutinyEmitterImpl<Req> implement
     }
 
     private Client client() {
-        return CDIUtils.getInstanceById(clients, channelConfiguration.datasource().orElse(DEFAULT_DATASOURCE)).get();
+        return Datasources.client(clients, channelConfiguration.datasource().orElse(DEFAULT_DATASOURCE));
     }
 
     private void ackQuietly(final Message<Rep> message) {
