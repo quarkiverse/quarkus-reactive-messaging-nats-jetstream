@@ -18,7 +18,8 @@ public record ConsumerChannelConfigurationImpl(@NonNull String name,
         @NonNull Integer batchSize,
         @NonNull Duration timeout,
         @NonNull Optional<Duration> retryMaxBackoff,
-        @NonNull AcknowledgeMode ackMode) implements ConsumerChannelConfiguration {
+        @NonNull AcknowledgeMode ackMode,
+        @NonNull FailureStrategy failureStrategy) implements ConsumerChannelConfiguration {
 
     public ConsumerChannelConfigurationImpl(@NonNull String name,
             @NonNull String stream,
@@ -29,6 +30,6 @@ public record ConsumerChannelConfigurationImpl(@NonNull String name,
             @NonNull Integer batchSize,
             @NonNull Duration timeout) {
         this(name, stream, retryBackoff, datasource, consumer, payloadType, batchSize, timeout, Optional.empty(),
-                AcknowledgeMode.SYNC);
+                AcknowledgeMode.SYNC, FailureStrategy.NAK);
     }
 }

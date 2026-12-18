@@ -1,16 +1,20 @@
 package io.quarkiverse.reactive.messaging.nats.jetstream.connector.processors;
 
 import java.time.Duration;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
 import org.eclipse.microprofile.reactive.messaging.Message;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.Client;
-import io.quarkiverse.reactive.messaging.nats.jetstream.client.consumer.api.Consumer;
+import io.quarkiverse.reactive.messaging.nats.jetstream.client.consumer.ReceiveFailureHandler;
 import io.quarkiverse.reactive.messaging.nats.jetstream.connector.configuration.ChannelConfiguration;
 import io.quarkiverse.reactive.messaging.nats.jetstream.connector.configuration.ConsumerChannelConfiguration;
+import io.quarkiverse.reactive.messaging.nats.jetstream.connector.configuration.FailureStrategy;
 import io.quarkiverse.reactive.messaging.nats.jetstream.connector.message.Messages;
 import io.smallrye.mutiny.Multi;
 import io.smallrye.mutiny.Uni;
@@ -23,6 +27,7 @@ public class MessagePublisherProcessor<T> implements MessageProcessor {
     private final AtomicReference<Health> health;
     private final AtomicInteger consecutiveFailures;
     private volatile boolean stopped;
+    private volatile boolean failed;
 
     public MessagePublisherProcessor(@NonNull final ConsumerChannelConfiguration channelConfiguration,
             @NonNull final Client client) {
@@ -50,6 +55,9 @@ public class MessagePublisherProcessor<T> implements MessageProcessor {
 
     @Override
     public @NonNull Health liveness() {
+        if (failed) {
+            return health();
+        }
         return Health.liveness(channelConfiguration.name(), client.connectionStatus(), stopped);
     }
 
@@ -68,8 +76,14 @@ public class MessagePublisherProcessor<T> implements MessageProcessor {
                 .onItem().invoke(() -> log.debugf("Received message from channel: %s", channelConfiguration.name()))
                 .onFailure().invoke(failure -> {
                     log.errorf(failure, "An error occurred with message: %s", failure.getMessage());
-                    health.set(new Health(false,
-                            String.format("Publish processor unhealthy for channel: %s", channelConfiguration.name())));
+                    if (failure instanceof ChannelFailedException) {
+                        failed = true;
+                        health.set(new Health(false,
+                                String.format("Publish processor failed for channel: %s", channelConfiguration.name())));
+                    } else {
+                        health.set(new Health(false,
+                                String.format("Publish processor unhealthy for channel: %s", channelConfiguration.name())));
+                    }
                 })
                 .onFailure().retry().when(failures -> failures.onItem().transformToUniAndConcatenate(this::retry));
     }
@@ -80,7 +94,7 @@ public class MessagePublisherProcessor<T> implements MessageProcessor {
      * healthy again, so a channel resumes promptly after each transient failure however many it has had before.
      */
     private Uni<Integer> retry(Throwable failure) {
-        if (stopped) {
+        if (stopped || failure instanceof ChannelFailedException) {
             return Uni.createFrom().failure(failure);
         }
         final var attempt = consecutiveFailures.getAndIncrement();
@@ -104,19 +118,61 @@ public class MessagePublisherProcessor<T> implements MessageProcessor {
      * Verifies that the consumer of the channel exists on the stream, so the channel is not reported ready before
      * it is able to receive messages.
      */
-    private Uni<Consumer> verifyConsumer() {
+    private Uni<io.quarkiverse.reactive.messaging.nats.jetstream.client.consumer.api.Consumer> verifyConsumer() {
         return client.consumerManagement(channelConfiguration.stream()).consumer(channelConfiguration.getConsumer())
                 .onItem().ifNull().failWith(() -> new IllegalStateException(
                         String.format("Consumer %s not found on stream %s", channelConfiguration.getConsumer(),
                                 channelConfiguration.stream())));
     }
 
+    /**
+     * Subscribes to the consumer. With the {@link FailureStrategy#FAIL} failure strategy, a message the application
+     * nacks, or one that cannot be deserialized, is nacked and fails the returned stream with a
+     * {@link ChannelFailedException}, which is not retried. Otherwise a message that cannot be deserialized is terminated.
+     */
     private Multi<Message<T>> subscribe() {
+        final var channelFailure = new CompletableFuture<Void>();
+        final Consumer<Throwable> failChannel = reason -> channelFailure
+                .completeExceptionally(new ChannelFailedException(channelConfiguration.name(), reason));
+        final var failureStrategy = channelConfiguration.failureStrategy();
+        final var messages = failureStrategy == FailureStrategy.FAIL
+                ? subscribe((message, failure) -> {
+                    message.nack(failure);
+                    failChannel.accept(failure);
+                })
+                : subscribe(null);
+        final Multi<Message<T>> failures = Uni.createFrom().completionStage(channelFailure)
+                .onItem().transformToMulti(ignored -> Multi.createFrom().empty());
+        // the failures stream ends with the messages, so that the merged stream ends with them too
+        return Multi.createBy().merging().streams(
+                messages.map(
+                        message -> Messages.incoming(message, channelConfiguration.ackMode(), failureStrategy, failChannel))
+                        .onTermination().invoke(() -> channelFailure.complete(null)),
+                failures);
+    }
+
+    private Multi<io.quarkiverse.reactive.messaging.nats.jetstream.client.message.Message<T>> subscribe(
+            @Nullable ReceiveFailureHandler onFailure) {
+        final var stream = channelConfiguration.stream();
+        final var consumer = channelConfiguration.getConsumer();
+        final var timeout = channelConfiguration.timeout();
+        final var batchSize = channelConfiguration.batchSize();
         return channelConfiguration.<T> payloadType()
-                .map(payloadType -> client.subscribe(channelConfiguration.stream(), channelConfiguration.getConsumer(),
-                        channelConfiguration.timeout(), channelConfiguration.batchSize(), payloadType))
-                .orElseGet(() -> client.<T> subscribe(channelConfiguration.stream(), channelConfiguration.getConsumer(),
-                        channelConfiguration.timeout(), channelConfiguration.batchSize()))
-                .map(message -> Messages.incoming(message, channelConfiguration.ackMode()));
+                .map(payloadType -> onFailure == null
+                        ? client.subscribe(stream, consumer, timeout, batchSize, payloadType)
+                        : client.subscribe(stream, consumer, timeout, batchSize, payloadType, onFailure))
+                .orElseGet(() -> onFailure == null
+                        ? client.<T> subscribe(stream, consumer, timeout, batchSize)
+                        : client.<T> subscribe(stream, consumer, timeout, batchSize, onFailure));
+    }
+
+    /**
+     * Fails an incoming channel with the {@link FailureStrategy#FAIL} failure strategy; the channel is not
+     * resubscribed.
+     */
+    static final class ChannelFailedException extends RuntimeException {
+        ChannelFailedException(String channel, Throwable reason) {
+            super(String.format("Channel %s failed: %s", channel, reason.getMessage()), reason);
+        }
     }
 }

@@ -10,6 +10,7 @@ import io.quarkiverse.reactive.messaging.nats.jetstream.client.connection.Heartb
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.connection.NativeConnection;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.consumer.Consumer;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.consumer.ConsumerManagement;
+import io.quarkiverse.reactive.messaging.nats.jetstream.client.consumer.ReceiveFailureHandler;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.Message;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.Serializer;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.tracing.TracerFactory;
@@ -103,6 +104,20 @@ class ClientImpl implements Client {
             @NonNull String consumer, @NonNull Duration timeout, int batchSize,
             @NonNull Class<T> clazz) {
         return this.consumer.subscribe(stream, consumer, timeout, batchSize, clazz);
+    }
+
+    @Override
+    public @NonNull <T> Multi<Message<T>> subscribe(@NonNull String stream,
+            @NonNull String consumer, @NonNull Duration timeout, int batchSize,
+            @NonNull ReceiveFailureHandler onFailure) {
+        return this.consumer.subscribe(stream, consumer, timeout, batchSize, onFailure);
+    }
+
+    @Override
+    public @NonNull <T> Multi<Message<T>> subscribe(@NonNull String stream,
+            @NonNull String consumer, @NonNull Duration timeout, int batchSize,
+            @NonNull Class<T> clazz, @NonNull ReceiveFailureHandler onFailure) {
+        return this.consumer.subscribe(stream, consumer, timeout, batchSize, clazz, onFailure);
     }
 
     @Override

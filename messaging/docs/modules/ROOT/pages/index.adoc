@@ -91,6 +91,59 @@ public class DataConsumer {
 ----
 If you want more examples, please take a look at the tests of the extension.
 
+=== Failure handling
+
+What happens to a message the application nacks is set per incoming channel with `failure-strategy`:
+
+- `nak` (default): the message is nak'd, and the server redelivers it.
+- `term`: the message is terminated, and the server does not redeliver it.
+- `fail`: the message is nak'd and the channel fails: it stops receiving messages and reports itself down in the
+readiness and liveness health checks, until the application is restarted.
+
+A nack whose metadata carries a `NotAcknowledgeMetadata` (for example `NotAcknowledgeMetadata.of(delay)` to redeliver
+after a delay, or `NotAcknowledgeMetadata.terminate()`) is done as the metadata says, whatever the strategy.
+
+A message whose payload cannot be deserialized, or whose payload type cannot be resolved (no `payload-type` is
+configured and the type header names a class that is neither allowed nor in the application's packages), never reaches
+the application. It is terminated, or, with the `fail` strategy, nak'd and fails the channel.
+
+Every received message carries `IncomingMessageMetadata`, which can terminate it (`term()`), whatever the strategy, or
+report that it is still being processed (`inProgress()`), which restarts the consumer's ack wait so that a slow message
+is not redelivered:
+
+----
+package inbound;
+
+import java.util.concurrent.CompletionStage;
+
+import jakarta.enterprise.context.ApplicationScoped;
+
+import org.eclipse.microprofile.reactive.messaging.Incoming;
+import org.eclipse.microprofile.reactive.messaging.Message;
+
+import io.quarkiverse.reactive.messaging.nats.jetstream.connector.message.IncomingMessageMetadata;
+import io.smallrye.common.annotation.Blocking;
+
+@ApplicationScoped
+public class DataConsumer {
+
+    @Incoming("data")
+    @Blocking
+    public CompletionStage<Void> consume(Message<Data> message) {
+        final var control = message.getMetadata(IncomingMessageMetadata.class).orElseThrow();
+        if (!isValid(message.getPayload())) {
+            return control.term(); // never redelivered
+        }
+        for (var step : steps(message.getPayload())) {
+            step.run();
+            control.inProgress(); // restarts the ack wait
+        }
+        return message.ack();
+    }
+
+}
+----
+
 == Request/Reply (RequestReply)
 
 Instead of plain pub/sub, you can use request/reply semantics: inject `RequestReply<Req, Rep>` on an outgoing channel and call `request()`. Each call publishes the payload on the channel's subject and returns a `Uni` that completes when the matching reply arrives, or fails with `TimeoutException` if no reply arrives within `reply.timeout`.
@@ -478,6 +531,7 @@ NOTE: Since 4.0.3, outgoing channels store messages in the order they are sent b
 | mp.messaging.incoming.[channel-name].retry-max-backoff | The maximum retry backoff in milliseconds: however many consecutive failures the subscription has had, it is retried after at most this long | Long | 300000
 | mp.messaging.incoming.[channel-name].ack-mode | How received messages are acknowledged: `sync` completes `ack()` once the server has confirmed the acknowledgement, so a completed acknowledgement means the message will not be redelivered; `async` completes it without waiting for the server (fire-and-forget), saving one round trip per message at the risk of a lost acknowledgement causing a redelivery | String | sync
 | mp.messaging.incoming.[channel-name].payload-type | The class name of the payload type | String |
+| mp.messaging.incoming.[channel-name].failure-strategy | What to do with a message the application nacks: `nak` redelivers it, `term` terminates it, `fail` naks it and fails the channel (see "Failure handling") | String | nak
 | mp.messaging.incoming.[channel-name].datasource | The name of the datasource (as configured under `quarkus.messaging.nats.data-sources`) to use | String | default
 |======
 

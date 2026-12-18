@@ -15,7 +15,8 @@ import io.quarkiverse.reactive.messaging.nats.jetstream.client.consumer.configur
 record MessageImpl<T>(@Nullable T getPayload,
         @NonNull Metadata getMetadata,
         @NonNull Function<Metadata, CompletionStage<Void>> getAckWithMetadata,
-        @NonNull BiFunction<Throwable, Metadata, CompletionStage<Void>> getNackWithMetadata) implements Message<T> {
+        @NonNull BiFunction<Throwable, Metadata, CompletionStage<Void>> getNackWithMetadata,
+        @NonNull Function<Metadata, CompletionStage<Void>> getInProgressWithMetadata) implements Message<T> {
     /**
      * How long a synchronous acknowledgement waits for the server to confirm it: the default JetStream request
      * timeout.
@@ -64,8 +65,12 @@ record MessageImpl<T>(@Nullable T getPayload,
                         throw new RuntimeException(e);
                     }
                 });
+        final Function<Metadata, CompletionStage<Void>> inProgress = m -> context.runOnContext(m).apply(() -> {
+            message.inProgress();
+            return null;
+        });
         final var metadata = ContextMetadata.capture(Metadata.of(consumerConfiguration,
                 MessageMetadata.of(message.metaData()), MessageHeaders.of(message)));
-        return new MessageImpl<>(message.getData(), metadata, ack, nack);
+        return new MessageImpl<>(message.getData(), metadata, ack, nack, inProgress);
     }
 }

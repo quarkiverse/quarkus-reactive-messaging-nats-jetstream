@@ -54,7 +54,24 @@ public interface Message<T> {
     static <T> @NonNull Message<T> of(@Nullable T payload, @NonNull Metadata metadata,
             @NonNull Function<Metadata, CompletionStage<Void>> ack,
             @NonNull BiFunction<Throwable, Metadata, CompletionStage<Void>> nack) {
-        return new MessageImpl<>(payload, metadata, ack, nack);
+        return of(payload, metadata, ack, nack, MessageImpl.NO_ACK);
+    }
+
+    /**
+     * @param payload the payload; may be null
+     * @param metadata the metadata; must not be null
+     * @param ack acknowledges the message with the given acknowledgement metadata; must not be null
+     * @param nack negatively acknowledges the message with the given reason and acknowledgement metadata; must not be
+     *        null
+     * @param inProgress reports that the message is still being processed, with the given acknowledgement metadata;
+     *        must not be null
+     * @return a message with the given payload, metadata and acknowledgements
+     */
+    static <T> @NonNull Message<T> of(@Nullable T payload, @NonNull Metadata metadata,
+            @NonNull Function<Metadata, CompletionStage<Void>> ack,
+            @NonNull BiFunction<Throwable, Metadata, CompletionStage<Void>> nack,
+            @NonNull Function<Metadata, CompletionStage<Void>> inProgress) {
+        return new MessageImpl<>(payload, metadata, ack, nack, inProgress);
     }
 
     /**
@@ -119,6 +136,13 @@ public interface Message<T> {
     BiFunction<Throwable, Metadata, CompletionStage<Void>> getNackWithMetadata();
 
     /**
+     * @return the function reporting that the message is still being processed, with acknowledgement metadata
+     */
+    default @NonNull Function<Metadata, CompletionStage<Void>> getInProgressWithMetadata() {
+        return MessageImpl.NO_ACK;
+    }
+
+    /**
      * Acknowledges the message. A received message is acknowledged {@link AcknowledgeMode#SYNC synchronously}: the
      * returned stage completes once the server has confirmed the acknowledgement.
      *
@@ -166,11 +190,53 @@ public interface Message<T> {
     }
 
     /**
+     * Terminates the message: the server stops redelivering it. The same as a nack with
+     * {@link NotAcknowledgeMetadata#terminate()}.
+     *
+     * @return a stage completed when the message is terminated
+     */
+    default @NonNull CompletionStage<Void> term() {
+        return term(new TerminatedException("Message terminated"));
+    }
+
+    /**
+     * Terminates the message: the server stops redelivering it. The same as a nack with
+     * {@link NotAcknowledgeMetadata#terminate()}.
+     *
+     * @param reason the reason; must not be null
+     * @return a stage completed when the message is terminated
+     */
+    default @NonNull CompletionStage<Void> term(@NonNull Throwable reason) {
+        return nack(reason, Metadata.of(NotAcknowledgeMetadata.terminate()));
+    }
+
+    /**
+     * Reports that the message is still being processed: the server restarts its acknowledgement wait, so it is not
+     * redelivered while it is processed. A message that was not received is not affected.
+     *
+     * @return a stage completed when the progress is reported
+     */
+    default @NonNull CompletionStage<Void> inProgress() {
+        return inProgress(Metadata.empty());
+    }
+
+    /**
+     * Reports that the message is still being processed, see {@link #inProgress()}.
+     *
+     * @param metadata the acknowledgement metadata; its {@link ContextMetadata} is the context the returned stage
+     *        completes on
+     * @return a stage completed when the progress is reported
+     */
+    default @NonNull CompletionStage<Void> inProgress(@NonNull Metadata metadata) {
+        return getInProgressWithMetadata().apply(metadata);
+    }
+
+    /**
      * @param payload the new payload; may be null
      * @return a copy of this message with the given payload
      */
     default <R> @NonNull Message<R> withPayload(@Nullable R payload) {
-        return of(payload, getMetadata(), getAckWithMetadata(), getNackWithMetadata());
+        return of(payload, getMetadata(), getAckWithMetadata(), getNackWithMetadata(), getInProgressWithMetadata());
     }
 
     /**
@@ -178,7 +244,7 @@ public interface Message<T> {
      * @return a copy of this message with the given metadata
      */
     default @NonNull Message<T> withMetadata(@NonNull Metadata metadata) {
-        return of(getPayload(), metadata, getAckWithMetadata(), getNackWithMetadata());
+        return of(getPayload(), metadata, getAckWithMetadata(), getNackWithMetadata(), getInProgressWithMetadata());
     }
 
     /**
@@ -194,7 +260,7 @@ public interface Message<T> {
      * @return a copy of this message with the given acknowledgement
      */
     default @NonNull Message<T> withAckWithMetadata(@NonNull Function<Metadata, CompletionStage<Void>> ack) {
-        return of(getPayload(), getMetadata(), ack, getNackWithMetadata());
+        return of(getPayload(), getMetadata(), ack, getNackWithMetadata(), getInProgressWithMetadata());
     }
 
     /**
@@ -203,7 +269,15 @@ public interface Message<T> {
      */
     default @NonNull Message<T> withNackWithMetadata(
             @NonNull BiFunction<Throwable, Metadata, CompletionStage<Void>> nack) {
-        return of(getPayload(), getMetadata(), getAckWithMetadata(), nack);
+        return of(getPayload(), getMetadata(), getAckWithMetadata(), nack, getInProgressWithMetadata());
+    }
+
+    /**
+     * @param inProgress the new progress report; must not be null
+     * @return a copy of this message with the given progress report
+     */
+    default @NonNull Message<T> withInProgressWithMetadata(@NonNull Function<Metadata, CompletionStage<Void>> inProgress) {
+        return of(getPayload(), getMetadata(), getAckWithMetadata(), getNackWithMetadata(), inProgress);
     }
 
     /**

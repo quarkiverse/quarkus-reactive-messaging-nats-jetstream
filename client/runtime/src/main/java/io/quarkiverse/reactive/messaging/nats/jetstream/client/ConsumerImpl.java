@@ -86,14 +86,28 @@ class ConsumerImpl implements Consumer {
             final @NonNull String consumer,
             final @NonNull Duration timeout,
             final int batchSize) {
-        return subscribe(stream, consumer, timeout, batchSize, byPayloadTypeHeader());
+        return subscribe(stream, consumer, timeout, batchSize, byPayloadTypeHeader(), this::terminate);
     }
 
     @Override
     public @NonNull <T> Multi<Message<T>> subscribe(@NonNull String stream,
             @NonNull String consumer, @NonNull Duration timeout, int batchSize,
             @NonNull Class<T> clazz) {
-        return subscribe(stream, consumer, timeout, batchSize, byClass(clazz));
+        return subscribe(stream, consumer, timeout, batchSize, byClass(clazz), this::terminate);
+    }
+
+    @Override
+    public @NonNull <T> Multi<Message<T>> subscribe(@NonNull String stream,
+            @NonNull String consumer, @NonNull Duration timeout, int batchSize,
+            @NonNull ReceiveFailureHandler onFailure) {
+        return subscribe(stream, consumer, timeout, batchSize, byPayloadTypeHeader(), onFailure);
+    }
+
+    @Override
+    public @NonNull <T> Multi<Message<T>> subscribe(@NonNull String stream,
+            @NonNull String consumer, @NonNull Duration timeout, int batchSize,
+            @NonNull Class<T> clazz, @NonNull ReceiveFailureHandler onFailure) {
+        return subscribe(stream, consumer, timeout, batchSize, byClass(clazz), onFailure);
     }
 
     @Override
@@ -116,7 +130,7 @@ class ConsumerImpl implements Consumer {
         final var messages = consumerContext(stream, consumer)
                 .chain(consumerContext -> next(consumerContext, timeout))
                 .toMulti();
-        return receive(messages, receiveTracer, deserializer)
+        return receive(messages, receiveTracer, deserializer, this::terminate)
                 .toUni()
                 .runSubscriptionOn(threadPool())
                 .emitOn(this::runOnContext);
@@ -129,7 +143,7 @@ class ConsumerImpl implements Consumer {
             @NonNull final Deserializer<T> deserializer) {
         final var messages = pullSubscription(subscription(stream, consumer),
                 subscription -> fetch(subscription, timeout, batchSize));
-        return receive(messages, receiveTracer, deserializer)
+        return receive(messages, receiveTracer, deserializer, this::terminate)
                 .runSubscriptionOn(threadPool())
                 .emitOn(this::runOnContext);
     }
@@ -138,7 +152,8 @@ class ConsumerImpl implements Consumer {
             @NonNull final String consumer,
             @NonNull final Duration timeout,
             final int batchSize,
-            @NonNull final Deserializer<T> deserializer) {
+            @NonNull final Deserializer<T> deserializer,
+            @NonNull final ReceiveFailureHandler onFailure) {
         // the worker thread is created per subscription, so the result can be retried and subscribed to again
         return Multi.createFrom().deferred(() -> {
             final var executorService = Executors.newSingleThreadExecutor(ConsumerWorkerThread::new);
@@ -147,7 +162,7 @@ class ConsumerImpl implements Consumer {
                             .uni(() -> Uni.createFrom().item(42).runSubscriptionOn(executorService))
                             .whilst(v -> true)
                             .onItem().transformToMultiAndConcatenate(v -> fetch(subscription, timeout, batchSize)));
-            return receive(messages, processTracer, deserializer)
+            return receive(messages, processTracer, deserializer, onFailure)
                     .emitOn(this::runOnContext)
                     .onTermination().invoke(executorService::shutdown);
         });
@@ -166,7 +181,7 @@ class ConsumerImpl implements Consumer {
                     .onItem()
                     .transformToMulti(tuple -> subscribe(stream, consumer, tuple.getItem1(),
                             ConsumerConfiguration.of(tuple.getItem2().getConsumerConfiguration())));
-            return receive(messages, processTracer, deserializer)
+            return receive(messages, processTracer, deserializer, this::terminate)
                     .runSubscriptionOn(executorService)
                     .emitOn(this::runOnContext)
                     .onTermination().invoke(executorService::shutdown);
@@ -176,52 +191,54 @@ class ConsumerImpl implements Consumer {
     /**
      * The receive pipeline shared by {@code next}, {@code fetch} and both {@code subscribe} variants: traces each
      * received message in order, deserializes its payload with the given strategy, and reports failures as
-     * {@link SubscriptionException}. A message that cannot be deserialized is terminated and skipped, so it neither
-     * fails the stream nor holds up the messages after it. Threading is left to the caller.
+     * {@link SubscriptionException}. A message that cannot be deserialized is handed to the given handler and skipped,
+     * so it neither fails the stream nor holds up the messages after it. Threading is left to the caller.
      */
     private <T> @NonNull Multi<Message<T>> receive(@NonNull final Multi<Message<byte[]>> messages,
             @NonNull final Tracer tracer,
-            @NonNull final Deserializer<T> deserializer) {
+            @NonNull final Deserializer<T> deserializer,
+            @NonNull final ReceiveFailureHandler onFailure) {
         return messages
                 .onItem().transformToUni(message -> tracer.withTrace(context.withProcessingContext(message)))
                 .concatenate()
-                .onItem().transformToUniAndConcatenate(message -> deserialize(message, deserializer))
+                .onItem().transformToUniAndConcatenate(message -> deserialize(message, deserializer, onFailure))
                 .onFailure().transform(SubscriptionException::new);
     }
 
     /**
-     * Deserializes the message, or terminates it when that fails. Emits null for a terminated message, which drops it
-     * from the receive stream.
+     * Deserializes the message, or hands it to the failure handler when that fails. Emits null for a message that
+     * failed, which drops it from the receive stream.
      */
     private <T> @NonNull Uni<Message<T>> deserialize(@NonNull final Message<byte[]> message,
-            @NonNull final Deserializer<T> deserializer) {
+            @NonNull final Deserializer<T> deserializer,
+            @NonNull final ReceiveFailureHandler onFailure) {
         try {
             return Uni.createFrom().item(deserializer.deserialize(message));
         } catch (Exception failure) {
-            return terminate(message, failure);
+            try {
+                onFailure.handle(message, failure);
+            } catch (RuntimeException handlerFailure) {
+                log.warnf(handlerFailure, "Failed to handle %s, which could not be deserialized: %s", describe(message),
+                        handlerFailure.getMessage());
+            }
+            return Uni.createFrom().nullItem();
         }
     }
 
     /**
-     * Terminates a message that cannot be deserialized, so that it is not redelivered. The nack ends its processing
-     * span with the failure. The receive stream does not wait for the termination, so the messages after it are not
-     * held up, and their deserialization stays on the receiving thread.
+     * The default {@link ReceiveFailureHandler}: terminates a message that cannot be deserialized, so that it is not
+     * redelivered. The nack ends its processing span with the failure. The receive stream does not wait for the
+     * termination, so the messages after it are not held up, and their deserialization stays on the receiving thread.
      */
-    private <T> @NonNull Uni<Message<T>> terminate(@NonNull final Message<byte[]> message,
-            @NonNull final Exception failure) {
+    private void terminate(@NonNull final Message<byte[]> message, @NonNull final Throwable failure) {
         final var description = describe(message);
         log.warnf(failure, "Terminating %s, it could not be deserialized: %s", description, failure.getMessage());
-        try {
-            message.nack(failure, Metadata.of(NotAcknowledgeMetadata.terminate()))
-                    .whenComplete((ignored, termFailure) -> {
-                        if (termFailure != null) {
-                            log.warnf(termFailure, "Failed to terminate %s: %s", description, termFailure.getMessage());
-                        }
-                    });
-        } catch (RuntimeException termFailure) {
-            log.warnf(termFailure, "Failed to terminate %s: %s", description, termFailure.getMessage());
-        }
-        return Uni.createFrom().nullItem();
+        message.term(failure)
+                .whenComplete((ignored, termFailure) -> {
+                    if (termFailure != null) {
+                        log.warnf(termFailure, "Failed to terminate %s: %s", description, termFailure.getMessage());
+                    }
+                });
     }
 
     private static @NonNull String describe(@NonNull final Message<byte[]> message) {

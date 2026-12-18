@@ -37,6 +37,7 @@ public class ConsumerChannelConfigurationFactoryImpl implements ConsumerChannelC
                 .payloadType(channelConfig.getPayloadType().map(this::loadClass))
                 .retryMaxBackoff(Optional.of(Duration.ofMillis(channelConfig.getRetryMaxBackoff())))
                 .ackMode(ackMode(channel, channelConfig.getAckMode()))
+                .failureStrategy(FailureStrategy.of(channelConfig.getFailureStrategy(), channel))
                 .build();
     }
 
