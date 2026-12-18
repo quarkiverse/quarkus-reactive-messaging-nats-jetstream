@@ -338,7 +338,7 @@ endif::add-copy-button-to-config-props[]
 
 [.description]
 --
-The maximum number of maximumReconnects to attempt to re-connect to NATS. -1 means unlimited.
+The maximum number of reconnect attempts after the connection to NATS is lost. -1 means unlimited.
 
 
 ifdef::add-copy-button-to-env-var[]
@@ -779,7 +779,7 @@ endif::add-copy-button-to-config-props[]
 
 [.description]
 --
-Gets the maximum messages for this stream configuration.
+Gets the maximum number of messages per subject for this stream configuration.
 
 
 ifdef::add-copy-button-to-env-var[]
@@ -926,7 +926,7 @@ endif::add-copy-button-to-config-props[]
 
 [.description]
 --
-Gets the duplicate checking window stream configuration. Duration.ZERO means duplicate checking is not enabled.
+Gets the duplicate checking window stream configuration. Zero, or no value, does not disable duplicate checking: the window is then left to the server, which defaults it to two minutes (or to the stream's maximum age, if that is shorter).
 
 
 ifdef::add-copy-button-to-env-var[]
@@ -3698,7 +3698,7 @@ endif::add-copy-button-to-config-props[]
 
 [.description]
 --
-The maximum number of maximumReconnects to attempt to re-connect to NATS. -1 means unlimited.
+The maximum number of reconnect attempts after the connection to NATS is lost. -1 means unlimited.
 
 
 ifdef::add-copy-button-to-env-var[]
@@ -4118,7 +4118,7 @@ endif::add-copy-button-to-config-props[]
 
 [.description]
 --
-Gets the maximum messages for this stream configuration.
+Gets the maximum number of messages per subject for this stream configuration.
 
 
 ifdef::add-copy-button-to-env-var[]
@@ -4265,7 +4265,7 @@ endif::add-copy-button-to-config-props[]
 
 [.description]
 --
-Gets the duplicate checking window stream configuration. Duration.ZERO means duplicate checking is not enabled.
+Gets the duplicate checking window stream configuration. Zero, or no value, does not disable duplicate checking: the window is then left to the server, which defaults it to two minutes (or to the stream's maximum age, if that is shorter).
 
 
 ifdef::add-copy-button-to-env-var[]

@@ -1,7 +1,6 @@
 package io.quarkiverse.reactive.messaging.nats.jetstream.client;
 
 import java.time.Duration;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -47,39 +46,20 @@ class ConsumerImpl implements Consumer {
     public <T> @NonNull Uni<Message<T>> next(@NonNull final String stream,
             @NonNull final String consumer,
             @NonNull final Duration timeout) {
-        return consumerContext(stream, consumer)
-                .chain(consumerContext -> next(consumerContext, timeout))
-                .onItem().ifNotNull().transformToUni(message -> receiveTracer.withTrace(context.withProcessingContext(message)))
-                .onItem().ifNotNull().<Message<T>> transform(Unchecked.function(message -> deserialize(message)))
-                .onFailure().transform(SubscriptionException::new)
-                .runSubscriptionOn(threadPool())
-                .emitOn(this::runOnContext);
+        return next(stream, consumer, timeout, byPayloadTypeHeader());
     }
 
     @Override
     public @NonNull <T> Uni<Message<T>> next(@NonNull String stream, @NonNull String consumer, @NonNull Duration timeout,
             @NonNull Class<T> clazz) {
-        return consumerContext(stream, consumer)
-                .chain(consumerContext -> next(consumerContext, timeout))
-                .onItem().ifNotNull().transformToUni(message -> receiveTracer.withTrace(context.withProcessingContext(message)))
-                .onItem().ifNotNull().transform(Unchecked.function(message -> deserialize(message, clazz)))
-                .onFailure().transform(SubscriptionException::new)
-                .runSubscriptionOn(threadPool())
-                .emitOn(this::runOnContext);
+        return next(stream, consumer, timeout, byClass(clazz));
     }
 
     @Override
     public @NonNull <T> Multi<Message<T>> fetch(@NonNull final String stream,
             @NonNull final String consumer,
             @NonNull final Duration timeout, final int batchSize) {
-        return subscription(stream, consumer)
-                .onItem().transformToMulti(subscription -> fetch(subscription, timeout, batchSize))
-                .onItem().transformToUni(message -> receiveTracer.withTrace(context.withProcessingContext(message)))
-                .concatenate()
-                .onItem().<Message<T>> transform(Unchecked.function(message -> deserialize(message)))
-                .onFailure().transform(SubscriptionException::new)
-                .runSubscriptionOn(threadPool())
-                .emitOn(this::runOnContext);
+        return fetch(stream, consumer, timeout, batchSize, byPayloadTypeHeader());
     }
 
     @Override
@@ -88,14 +68,7 @@ class ConsumerImpl implements Consumer {
             @NonNull Duration timeout,
             int batchSize,
             @NonNull Class<T> clazz) {
-        return subscription(stream, consumer)
-                .onItem().transformToMulti(subscription -> fetch(subscription, timeout, batchSize))
-                .onItem().transformToUni(message -> receiveTracer.withTrace(context.withProcessingContext(message)))
-                .concatenate()
-                .onItem().transform(Unchecked.function(message -> deserialize(message, clazz)))
-                .onFailure().transform(SubscriptionException::new)
-                .runSubscriptionOn(threadPool())
-                .emitOn(this::runOnContext);
+        return fetch(stream, consumer, timeout, batchSize, byClass(clazz));
     }
 
     @Override
@@ -103,80 +76,101 @@ class ConsumerImpl implements Consumer {
             final @NonNull String consumer,
             final @NonNull Duration timeout,
             final int batchSize) {
-        final var executorService = Executors.newSingleThreadExecutor(ConsumerWorkerThread::new);
-        return subscription(stream, consumer)
-                .runSubscriptionOn(executorService)
-                .onItem().transformToMulti(subscription -> Multi.createBy().repeating()
-                        .uni(() -> Uni.createFrom().item(42).runSubscriptionOn(executorService))
-                        .whilst(v -> true)
-                        .onItem().transformToMultiAndConcatenate(v -> fetch(subscription, timeout, batchSize)))
-                .select().where(Objects::nonNull)
-                .onItem().transformToUni(message -> processTracer.withTrace(context.withProcessingContext(message)))
-                .concatenate()
-                .onItem().<Message<T>> transform(Unchecked.function(message -> deserialize(message)))
-                .onFailure().transform(SubscriptionException::new)
-                .emitOn(this::runOnContext)
-                .onTermination().invoke(executorService::shutdown);
+        return subscribe(stream, consumer, timeout, batchSize, byPayloadTypeHeader());
     }
 
     @Override
     public @NonNull <T> Multi<Message<T>> subscribe(@NonNull String stream,
             @NonNull String consumer, @NonNull Duration timeout, int batchSize,
             @NonNull Class<T> clazz) {
-        final var executorService = Executors.newSingleThreadExecutor(ConsumerWorkerThread::new);
-        return subscription(stream, consumer)
-                .runSubscriptionOn(executorService)
-                .onItem().transformToMulti(subscription -> Multi.createBy().repeating()
-                        .uni(() -> Uni.createFrom().item(42).runSubscriptionOn(executorService))
-                        .whilst(v -> true)
-                        .onItem().transformToMultiAndConcatenate(v -> fetch(subscription, timeout, batchSize)))
-                .select().where(Objects::nonNull)
-                .onItem().transformToUni(message -> processTracer.withTrace(context.withProcessingContext(message)))
-                .concatenate()
-                .onItem().transform(Unchecked.function(message -> deserialize(message, clazz)))
-                .onFailure().transform(SubscriptionException::new)
-                .emitOn(this::runOnContext)
-                .onTermination().invoke(executorService::shutdown);
+        return subscribe(stream, consumer, timeout, batchSize, byClass(clazz));
     }
 
     @Override
     public @NonNull <T> Multi<Message<T>> subscribe(@NonNull String stream,
             @NonNull String consumer) {
-        final var executorService = Executors.newSingleThreadExecutor(ConsumerWorkerThread::new);
-        final var consumerManagement = new ConsumerManagementImpl(stream, connection, context);
-        return Uni.combine().all().unis(jetStream(), consumerManagement.consumer(consumer))
-                .asTuple()
-                .onItem()
-                .transformToMulti(tuple -> subscribe(stream, consumer, tuple.getItem1(), tuple.getItem2().configuration()))
-                .select().where(Objects::nonNull)
-                .onItem().transformToUni(message -> processTracer.withTrace(context.withProcessingContext(message)))
-                .concatenate()
-                .onItem().<Message<T>> transform(Unchecked.function(message -> deserialize(message)))
-                .onFailure().transform(SubscriptionException::new)
-                .runSubscriptionOn(executorService)
-                .emitOn(this::runOnContext)
-                .onTermination().invoke(executorService::shutdown);
+        return subscribe(stream, consumer, byPayloadTypeHeader());
     }
 
     @Override
     public @NonNull <T> Multi<Message<T>> subscribe(@NonNull String stream,
             @NonNull String consumer,
             @NonNull Class<T> clazz) {
+        return subscribe(stream, consumer, byClass(clazz));
+    }
 
+    private <T> @NonNull Uni<Message<T>> next(@NonNull final String stream,
+            @NonNull final String consumer,
+            @NonNull final Duration timeout,
+            @NonNull final Deserializer<T> deserializer) {
+        final var messages = consumerContext(stream, consumer)
+                .chain(consumerContext -> next(consumerContext, timeout))
+                .toMulti();
+        return receive(messages, receiveTracer, deserializer)
+                .toUni()
+                .runSubscriptionOn(threadPool())
+                .emitOn(this::runOnContext);
+    }
+
+    private <T> @NonNull Multi<Message<T>> fetch(@NonNull final String stream,
+            @NonNull final String consumer,
+            @NonNull final Duration timeout,
+            final int batchSize,
+            @NonNull final Deserializer<T> deserializer) {
+        final var messages = subscription(stream, consumer)
+                .onItem().transformToMulti(subscription -> fetch(subscription, timeout, batchSize));
+        return receive(messages, receiveTracer, deserializer)
+                .runSubscriptionOn(threadPool())
+                .emitOn(this::runOnContext);
+    }
+
+    private <T> @NonNull Multi<Message<T>> subscribe(@NonNull final String stream,
+            @NonNull final String consumer,
+            @NonNull final Duration timeout,
+            final int batchSize,
+            @NonNull final Deserializer<T> deserializer) {
+        final var executorService = Executors.newSingleThreadExecutor(ConsumerWorkerThread::new);
+        final var messages = subscription(stream, consumer)
+                .runSubscriptionOn(executorService)
+                .onItem().transformToMulti(subscription -> Multi.createBy().repeating()
+                        .uni(() -> Uni.createFrom().item(42).runSubscriptionOn(executorService))
+                        .whilst(v -> true)
+                        .onItem().transformToMultiAndConcatenate(v -> fetch(subscription, timeout, batchSize)));
+        return receive(messages, processTracer, deserializer)
+                .emitOn(this::runOnContext)
+                .onTermination().invoke(executorService::shutdown);
+    }
+
+    private <T> @NonNull Multi<Message<T>> subscribe(@NonNull final String stream,
+            @NonNull final String consumer,
+            @NonNull final Deserializer<T> deserializer) {
         final var executorService = Executors.newSingleThreadExecutor(ConsumerWorkerThread::new);
         final var consumerManagement = new ConsumerManagementImpl(stream, connection, context);
-        return Uni.combine().all().unis(jetStream(), consumerManagement.consumer(consumer))
+        // the lookup does not hop to the client's context, so binding the subscription stays off the event loop
+        final var messages = Uni.combine().all().unis(jetStream(), consumerManagement.consumerInfo(consumer))
                 .asTuple()
                 .onItem()
-                .transformToMulti(tuple -> subscribe(stream, consumer, tuple.getItem1(), tuple.getItem2().configuration()))
-                .select().where(Objects::nonNull)
-                .onItem().transformToUni(message -> processTracer.withTrace(context.withProcessingContext(message)))
-                .concatenate()
-                .onItem().transform(Unchecked.function(message -> deserialize(message, clazz)))
-                .onFailure().transform(SubscriptionException::new)
+                .transformToMulti(tuple -> subscribe(stream, consumer, tuple.getItem1(),
+                        ConsumerConfiguration.of(tuple.getItem2().getConsumerConfiguration())));
+        return receive(messages, processTracer, deserializer)
                 .runSubscriptionOn(executorService)
                 .emitOn(this::runOnContext)
                 .onTermination().invoke(executorService::shutdown);
+    }
+
+    /**
+     * The receive pipeline shared by {@code next}, {@code fetch} and both {@code subscribe} variants: traces each
+     * received message in order, deserializes its payload with the given strategy, and reports failures as
+     * {@link SubscriptionException}. Threading is left to the caller.
+     */
+    private <T> @NonNull Multi<Message<T>> receive(@NonNull final Multi<Message<byte[]>> messages,
+            @NonNull final Tracer tracer,
+            @NonNull final Deserializer<T> deserializer) {
+        return messages
+                .onItem().transformToUni(message -> tracer.withTrace(context.withProcessingContext(message)))
+                .concatenate()
+                .onItem().transform(Unchecked.function(deserializer::deserialize))
+                .onFailure().transform(SubscriptionException::new);
     }
 
     private @NonNull Uni<NativeConsumerContext> consumerContext(@NonNull final String stream, @NonNull final String consumer) {
@@ -281,12 +275,32 @@ class ConsumerImpl implements Consumer {
         }
     }
 
+    /**
+     * Deserialization strategy of the receive pipeline: turns a received message into one with a typed payload.
+     */
+    @FunctionalInterface
+    private interface Deserializer<T> {
+        @NonNull
+        Message<T> deserialize(@NonNull Message<byte[]> message) throws Exception;
+    }
+
+    /**
+     * Deserializes the payload into the class named by the message's payload type header, or leaves it as a byte array
+     * when the header is absent.
+     */
     @SuppressWarnings("unchecked")
-    private <T> @NonNull Message<T> deserialize(@NonNull final Message<byte[]> message) {
-        return payloadType(message)
+    private <T> @NonNull Deserializer<T> byPayloadTypeHeader() {
+        return message -> payloadType(message)
                 .map(payloadType -> (Class<T>) payloadType)
                 .map(payloadType -> deserialize(message, payloadType))
                 .orElseGet(() -> (Message<T>) message);
+    }
+
+    /**
+     * Deserializes the payload into the given class.
+     */
+    private <T> @NonNull Deserializer<T> byClass(@NonNull final Class<T> payloadType) {
+        return message -> deserialize(message, payloadType);
     }
 
     private <T> @NonNull Message<T> deserialize(@NonNull final Message<byte[]> message, @NonNull Class<T> payloadType) {
