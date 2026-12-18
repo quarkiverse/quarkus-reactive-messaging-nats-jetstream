@@ -230,15 +230,17 @@ class ReplyTest {
     }
 
     @Test
-    void subscriptionFailureFailsPendingRepliesAndDeletesReplyConsumer() throws Exception {
-        final var result = new CompletableFuture<Map<String, Object>>();
+    void unreadableReplyIsDroppedAndReplySubscriptionKeepsWorking() throws Exception {
+        final var result = new CompletableFuture<String>();
         final var thread = new Thread(() -> {
             try {
                 final var response = given().post("/rr/reset").then().extract();
-                @SuppressWarnings("unchecked")
-                final Map<String, Object> body = response.statusCode() == 500 ? response.as(Map.class)
-                        : Map.of("status", response.statusCode(), "body", response.asString());
-                result.complete(body);
+                if (response.statusCode() == 200) {
+                    result.complete(response.body().asString());
+                } else {
+                    result.completeExceptionally(new AssertionError("expected 200 but was " + response.statusCode() + ": "
+                            + response.asString()));
+                }
             } catch (RuntimeException e) {
                 result.completeExceptionally(e);
             }
@@ -251,14 +253,12 @@ class ReplyTest {
         await().atMost(5, TimeUnit.SECONDS)
                 .until(() -> "1".equals(get("/rr/reply-consumers/rr-reply-requests-reset").asString()));
 
-        // A reply that cannot be deserialized fails the reply subscription
+        // A reply that cannot be deserialized is terminated by the client; the reply subscription and the request go on
         given().post("/rr/reset/break").then().statusCode(200);
+        given().post("/rr/reset/reply").then().statusCode(200);
 
-        // The pending reply fails promptly, well before its timeout, and the reply consumer is deleted
-        final var body = result.get(5, TimeUnit.SECONDS);
-        assertEquals("SubscriptionException", body.get("exception"), body::toString);
-        await().atMost(5, TimeUnit.SECONDS)
-                .until(() -> "0".equals(get("/rr/reply-consumers/rr-reply-requests-reset").asString()));
+        assertEquals("echo:hello-reset", result.get(5, TimeUnit.SECONDS));
+        given().get("/rr/reply-consumers/rr-reply-requests-reset").then().statusCode(200).body(equalTo("1"));
         given().get("/rr/pending").then().statusCode(200).body("reset", equalTo(0));
     }
 
