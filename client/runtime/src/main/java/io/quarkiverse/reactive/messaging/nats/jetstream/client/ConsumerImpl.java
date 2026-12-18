@@ -157,7 +157,10 @@ class ConsumerImpl implements Consumer {
             final var executorService = Executors.newSingleThreadExecutor(ConsumerWorkerThread::new);
             final var consumerManagement = new ConsumerManagementImpl(stream, connection, context);
             // the lookup does not hop to the client's context, so binding the subscription stays off the event loop
-            final var messages = Uni.combine().all().unis(jetStream(), consumerManagement.consumerInfo(consumer))
+            final var consumerInfo = consumerManagement.consumerInfo(consumer)
+                    .onItem().ifNull().failWith(() -> new IllegalStateException(
+                            String.format("Consumer '%s' not found in stream '%s'", consumer, stream)));
+            final var messages = Uni.combine().all().unis(jetStream(), consumerInfo)
                     .asTuple()
                     .onItem()
                     .transformToMulti(tuple -> subscribe(stream, consumer, tuple.getItem1(),
@@ -238,17 +241,36 @@ class ConsumerImpl implements Consumer {
      * Subscribes to the given pull subscription for each subscriber, and unsubscribes it when the messages read from it
      * complete, fail or are cancelled, so that no subscription is left behind on the connection.
      */
-    private @NonNull Multi<Message<byte[]>> pullSubscription(@NonNull final Uni<NativeSubscription> subscription,
-            @NonNull final Function<NativeSubscription, Multi<Message<byte[]>>> messages) {
+    private @NonNull Multi<Message<byte[]>> pullSubscription(@NonNull final Uni<PullSubscription> subscription,
+            @NonNull final Function<PullSubscription, Multi<Message<byte[]>>> messages) {
         return Multi.createFrom().resourceFromUni(() -> subscription, messages)
-                .withFinalizer(this::unsubscribe);
+                .withFinalizer(this::release);
     }
 
-    private @NonNull Uni<NativeSubscription> subscription(@NonNull final String stream, @NonNull final String consumer) {
+    /**
+     * Binds a pull subscription to the consumer and looks the consumer up once, before any message is taken, so that a
+     * failing lookup cannot lose a message that was already taken from the consumer.
+     */
+    private @NonNull Uni<PullSubscription> subscription(@NonNull final String stream, @NonNull final String consumer) {
         return jetStream()
                 .chain(jetStream -> Uni.createFrom().item(
                         Unchecked.supplier(() -> jetStream.subscribe(null, PullSubscribeOptions.bind(stream, consumer)))))
-                .map(NativeSubscription::of);
+                .map(NativeSubscription::of)
+                .map(Unchecked.<NativeSubscription, PullSubscription> function(this::bind));
+    }
+
+    private @NonNull PullSubscription bind(@NonNull final NativeSubscription subscription) throws Exception {
+        try {
+            return new PullSubscription(subscription,
+                    ConsumerConfiguration.of(subscription.getConsumerInfo().getConsumerConfiguration()));
+        } catch (Exception e) {
+            unsubscribe(subscription);
+            throw e;
+        }
+    }
+
+    private void release(@NonNull final PullSubscription subscription) {
+        unsubscribe(subscription.subscription());
     }
 
     private void unsubscribe(@NonNull final NativeSubscription subscription) {
@@ -269,36 +291,59 @@ class ConsumerImpl implements Consumer {
                     emitter.complete(io.quarkiverse.reactive.messaging.nats.jetstream.client.message.Message.of(
                             NativeMessage.of(message),
                             context,
-                            ConsumerConfiguration.of(consumerContext.getConsumerInfo().getConsumerConfiguration())));
+                            consumerConfiguration(consumerContext)));
+                } else if (connection().getStatus() == Connection.Status.CLOSED) {
+                    // the NATS client returns no message when it cannot pull because the connection is closed
+                    emitter.fail(new IllegalStateException("Connection closed"));
                 } else {
                     emitter.complete(null);
                 }
-            } catch (JetStreamStatusException e) {
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
                 emitter.fail(e);
-            } catch (IllegalStateException | InterruptedException e) {
-                emitter.complete(null);
             } catch (Exception e) {
+                // including the IllegalStateException of a connection that closed while waiting
                 emitter.fail(e);
             }
         });
     }
 
+    /**
+     * The consumer's configuration from the information the consumer context looked up when it was created, so that no
+     * server round trip is made after a message was taken.
+     */
+    private @NonNull ConsumerConfiguration consumerConfiguration(@NonNull final NativeConsumerContext consumerContext)
+            throws Exception {
+        final var cached = consumerContext.getCachedConsumerInfo();
+        return ConsumerConfiguration
+                .of((cached != null ? cached : consumerContext.getConsumerInfo()).getConsumerConfiguration());
+    }
+
+    /**
+     * Takes up to a batch of messages from the pull subscription. A cancelled fetch takes no further messages, and
+     * a message taken when the fetch was cancelled is nacked, so that it is redelivered right away.
+     */
     private @NonNull Multi<Message<byte[]>> fetch(
-            @NonNull final NativeSubscription subscription,
+            @NonNull final PullSubscription subscription,
             @Nullable final Duration timeout,
             final int batchSize) {
         return Multi.createFrom().emitter(emitter -> {
             try {
-                final var consumerConfiguration = ConsumerConfiguration
-                        .of(subscription.getConsumerInfo().getConsumerConfiguration());
-                final var iterator = subscription.iterate(batchSize, timeout);
-                while (iterator.hasNext()) {
+                final var iterator = subscription.subscription().iterate(batchSize, timeout);
+                while (!emitter.isCancelled() && iterator.hasNext()) {
+                    final var message = iterator.next();
+                    if (emitter.isCancelled()) {
+                        nak(message);
+                        return;
+                    }
                     emitter.emit(io.quarkiverse.reactive.messaging.nats.jetstream.client.message.Message.of(
-                            NativeMessage.of(iterator.next()),
+                            NativeMessage.of(message),
                             context,
-                            consumerConfiguration));
+                            subscription.configuration()));
                 }
-                emitter.complete();
+                if (!emitter.isCancelled()) {
+                    emitter.complete();
+                }
             } catch (Exception failure) {
                 // including the IllegalStateException of a closed connection, which ends a pull subscription instead
                 // of repeating the fetch forever; a cancelled fetch fails because its subscription was released
@@ -307,6 +352,14 @@ class ConsumerImpl implements Consumer {
                 }
             }
         });
+    }
+
+    private static void nak(final io.nats.client.@NonNull Message message) {
+        try {
+            message.nak();
+        } catch (RuntimeException e) {
+            log.debugf(e, "Failed to nak a message of a cancelled fetch: %s", e.getMessage());
+        }
     }
 
     @SuppressWarnings("resource")
@@ -348,6 +401,13 @@ class ConsumerImpl implements Consumer {
             // the connection may already be closed, which closes the dispatcher too
             log.debugf(e, "Failed to close dispatcher: %s", e.getMessage());
         }
+    }
+
+    /**
+     * A pull subscription bound to a consumer, with the consumer's configuration looked up when it was bound.
+     */
+    private record PullSubscription(@NonNull NativeSubscription subscription,
+            @NonNull ConsumerConfiguration configuration) {
     }
 
     /**
