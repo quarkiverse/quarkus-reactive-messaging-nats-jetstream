@@ -51,10 +51,12 @@ public class MessageSubscriberProcessor<T> implements MessageProcessor {
     private Multi<Message<T>> subscribe(Multi<Message<T>> subscription) {
         // Failures are handled per message: a failed publish must not terminate the stream, because the upstream
         // processor cannot be re-subscribed once cancelled and would silently drop every subsequent message.
-        // Requesting as many messages as were in flight before max-inflight existed keeps senders (e.g. an emitter
-        // with a bounded buffer) from overflowing while the messages wait for their turn to be published
+        // Prefetching as many messages as were in flight before max-inflight existed keeps senders (e.g. an emitter
+        // with a bounded buffer) from overflowing while the messages wait for their turn to be published. The prefetch
+        // is bounded: more messages are requested only as queued ones are taken, so upstream stays backpressured. The
+        // queue is drained on the thread that delivers or requests, without switching threads
         final var messages = subscription.onSubscription().invoke(this::verify)
-                .onOverflow().buffer(PREFETCH)
+                .emitOn(Runnable::run, PREFETCH)
                 .onItem();
         final var maxInflight = channelConfiguration.maxInflight();
         // With one message in flight, each message is stored before the next is published, keeping the send order
