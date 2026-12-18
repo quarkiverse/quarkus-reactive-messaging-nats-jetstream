@@ -472,10 +472,16 @@ NOTE: Since 4.0.3, outgoing channels store messages in the order they are sent b
 | mp.messaging.incoming.[channel-name].consumer | The name of the pre-configured consumer to bind to (see the "Consumer configuration" section above) | String |
 | mp.messaging.incoming.[channel-name].batch-size | The number of messages pulled per fetch request | Integer | 100
 | mp.messaging.incoming.[channel-name].timeout | The timeout in milliseconds for pulling messages | Long | 1000
-| mp.messaging.incoming.[channel-name].retry-backoff | The retry backoff in milliseconds for retrying the subscription after a failure | Long | 10000
+| mp.messaging.incoming.[channel-name].retry-backoff | The initial retry backoff in milliseconds for retrying the subscription after a failure. The backoff doubles with every consecutive failure, and starts again from this value once the subscription is healthy | Long | 10000
+| mp.messaging.incoming.[channel-name].retry-max-backoff | The maximum retry backoff in milliseconds: however many consecutive failures the subscription has had, it is retried after at most this long | Long | 300000
+| mp.messaging.incoming.[channel-name].ack-mode | How received messages are acknowledged: `sync` completes `ack()` once the server has confirmed the acknowledgement, so a completed acknowledgement means the message will not be redelivered; `async` completes it without waiting for the server (fire-and-forget), saving one round trip per message at the risk of a lost acknowledgement causing a redelivery | String | sync
 | mp.messaging.incoming.[channel-name].payload-type | The class name of the payload type | String |
 | mp.messaging.incoming.[channel-name].datasource | The name of the datasource (as configured under `quarkus.messaging.nats.data-sources`) to use | String | default
 |======
+
+NOTE: Since 4.0.3 acknowledgements are synchronous by default (`ack-mode=sync`), which adds one round trip to the
+server per received message compared with earlier versions. Set `ack-mode=async` on an incoming channel to restore
+the previous fire-and-forget acknowledgements.
 
 === Key/Value Store configuration
 

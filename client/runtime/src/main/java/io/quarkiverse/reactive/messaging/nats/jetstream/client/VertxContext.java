@@ -3,6 +3,7 @@ package io.quarkiverse.reactive.messaging.nats.jetstream.client;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -42,6 +43,26 @@ class VertxContext implements Context {
                     runOnMessageContext(metadata, () -> future.completeExceptionally(e));
                 }
             });
+            return future;
+        };
+    }
+
+    @Override
+    public @NonNull Function<Supplier<Void>, CompletionStage<Void>> runBlocking(@NonNull Metadata metadata) {
+        return action -> {
+            final var future = new CompletableFuture<Void>();
+            try {
+                threadPool.execute(() -> {
+                    try {
+                        action.get();
+                        runOnMessageContext(metadata, () -> future.complete(null));
+                    } catch (Exception e) {
+                        runOnMessageContext(metadata, () -> future.completeExceptionally(e));
+                    }
+                });
+            } catch (RejectedExecutionException e) {
+                future.completeExceptionally(e);
+            }
             return future;
         };
     }
