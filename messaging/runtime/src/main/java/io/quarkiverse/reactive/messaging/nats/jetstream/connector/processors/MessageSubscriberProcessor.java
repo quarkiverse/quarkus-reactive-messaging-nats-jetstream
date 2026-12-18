@@ -21,6 +21,8 @@ import lombok.extern.jbosslog.JBossLog;
 
 @JBossLog
 public class MessageSubscriberProcessor<T> implements MessageProcessor {
+    private static final int PREFETCH = 256;
+
     private final PublisherChannelConfiguration channelConfiguration;
 
     private final AtomicReference<Health> health;
@@ -47,29 +49,46 @@ public class MessageSubscriberProcessor<T> implements MessageProcessor {
     private Multi<Message<T>> subscribe(Multi<Message<T>> subscription) {
         // Failures are handled per message: a failed publish must not terminate the stream, because the upstream
         // processor cannot be re-subscribed once cancelled and would silently drop every subsequent message.
-        return subscription.onSubscription().invoke(this::verify)
-                // Once stopped, a late message must not initiate a new publish; it is dropped instead.
-                .filter(message -> !stopped)
-                .onItem().transformToUniAndMerge(message -> publish(message)
-                        .onItem().invoke(() -> {
-                            // Until the stream and subject are verified, a successful publish must not report the channel ready
-                            if (verified) {
-                                health.set(new Health(true,
-                                        "Subscriber processor active for channel: " + channelConfiguration.name()));
-                            }
-                        })
-                        .onFailure().invoke(throwable -> {
-                            log.errorf(throwable, "Failed to publish message on channel: %s", channelConfiguration.name());
-                            health.set(new Health(false,
-                                    "Subscriber processor error for channel: " + channelConfiguration.name()
-                                            + " with message: " + throwable.getMessage()));
-                            // Without traffic no further publish would restore the health, so verify the channel again
-                            if (!stopped) {
-                                verify();
-                            }
-                        })
-                        .onFailure().recoverWithNull())
-                .onTermination().invoke(this::cancelVerification);
+        // Requesting as many messages as were in flight before max-inflight existed keeps senders (e.g. an emitter
+        // with a bounded buffer) from overflowing while the messages wait for their turn to be published
+        final var messages = subscription.onSubscription().invoke(this::verify)
+                .onOverflow().buffer(PREFETCH)
+                .onItem();
+        final var maxInflight = channelConfiguration.maxInflight();
+        // With one message in flight, each message is stored before the next is published, keeping the send order
+        final var published = maxInflight == 1
+                ? messages.transformToUniAndConcatenate(this::process)
+                : messages.transformToUni(this::process).merge(maxInflight);
+        return published.onTermination().invoke(this::cancelVerification);
+    }
+
+    private Uni<Message<T>> process(Message<T> message) {
+        if (stopped) {
+            // Once stopped, a late message must not initiate a new publish, and its sender must not wait forever
+            return Uni.createFrom().completionStage(() -> message.nack(new IllegalStateException(
+                    "Channel " + channelConfiguration.name() + " is stopped")))
+                    .onItemOrFailure().transform((ignored, failure) -> null);
+        }
+        return publish(message)
+                .onItem().invoke(() -> {
+                    // Until the stream and subject are verified, a successful publish must not report the channel ready
+                    if (verified) {
+                        health.set(new Health(true,
+                                "Subscriber processor active for channel: " + channelConfiguration.name()));
+                    }
+                })
+                .onFailure().invoke(throwable -> {
+                    // The client has already logged the failure and nacked the message
+                    log.debugf(throwable, "Failed to publish message on channel: %s", channelConfiguration.name());
+                    health.set(new Health(false,
+                            "Subscriber processor error for channel: " + channelConfiguration.name()
+                                    + " with message: " + throwable.getMessage()));
+                    // Without traffic no further publish would restore the health, so verify the channel again
+                    if (!stopped) {
+                        verify();
+                    }
+                })
+                .onFailure().recoverWithNull();
     }
 
     @Override
@@ -145,8 +164,21 @@ public class MessageSubscriberProcessor<T> implements MessageProcessor {
                 }));
     }
 
+    /**
+     * Publishes the message, failing when the client nacked it. The client reports a failed publish by nacking the
+     * message and then completing successfully, so the nack is the only sign of the failure.
+     */
     private Uni<Message<T>> publish(Message<T> message) {
-        return client.publish(Messages.outgoing(message), channelConfiguration.stream(), channelConfiguration.subject())
-                .replaceWith(message);
+        return Uni.createFrom().deferred(() -> {
+            final var failure = new AtomicReference<Throwable>();
+            final var tracked = message.withNackWithMetadata((reason, metadata) -> {
+                failure.set(reason);
+                return message.nack(reason, metadata);
+            });
+            return client.publish(Messages.outgoing(tracked), channelConfiguration.stream(), channelConfiguration.subject())
+                    .onItem().transformToUni(published -> failure.get() == null
+                            ? Uni.createFrom().item(message)
+                            : Uni.createFrom().failure(failure.get()));
+        });
     }
 }

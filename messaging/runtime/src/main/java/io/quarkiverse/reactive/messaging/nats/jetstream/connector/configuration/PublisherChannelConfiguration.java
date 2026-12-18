@@ -20,6 +20,17 @@ public interface PublisherChannelConfiguration extends ChannelConfiguration {
     String subject();
 
     /**
+     * Retrieves the maximum number of messages published concurrently on the channel. With the default of one,
+     * messages are stored in the order they are sent; a higher value allows concurrent publishing, and messages may
+     * then be stored out of order.
+     *
+     * @return the maximum number of in-flight publishes, at least one; one unless configured
+     */
+    default int maxInflight() {
+        return 1;
+    }
+
+    /**
      * Retrieves the optional reply subject associated with the publisher channel configuration.
      * The reply subject determines where reply messages are directed for a given request-reply interaction.
      *
