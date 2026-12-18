@@ -1,7 +1,7 @@
 package io.quarkiverse.reactive.messaging.nats.jetstream.connector.test.reply;
 
 /**
- * A payload that serializes but never deserializes: receiving it fails the subscription that receives it.
+ * A payload that serializes but never deserializes: the client terminates it when it is received.
  */
 public class UnreadablePayload {
 

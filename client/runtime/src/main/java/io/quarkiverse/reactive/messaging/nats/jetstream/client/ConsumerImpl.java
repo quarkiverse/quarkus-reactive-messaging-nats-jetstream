@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Function;
 
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
@@ -122,8 +123,8 @@ class ConsumerImpl implements Consumer {
             @NonNull final Duration timeout,
             final int batchSize,
             @NonNull final Deserializer<T> deserializer) {
-        final var messages = subscription(stream, consumer)
-                .onItem().transformToMulti(subscription -> fetch(subscription, timeout, batchSize));
+        final var messages = pullSubscription(subscription(stream, consumer),
+                subscription -> fetch(subscription, timeout, batchSize));
         return receive(messages, receiveTracer, deserializer)
                 .runSubscriptionOn(threadPool())
                 .emitOn(this::runOnContext);
@@ -134,33 +135,38 @@ class ConsumerImpl implements Consumer {
             @NonNull final Duration timeout,
             final int batchSize,
             @NonNull final Deserializer<T> deserializer) {
-        final var executorService = Executors.newSingleThreadExecutor(ConsumerWorkerThread::new);
-        final var messages = subscription(stream, consumer)
-                .runSubscriptionOn(executorService)
-                .onItem().transformToMulti(subscription -> Multi.createBy().repeating()
-                        .uni(() -> Uni.createFrom().item(42).runSubscriptionOn(executorService))
-                        .whilst(v -> true)
-                        .onItem().transformToMultiAndConcatenate(v -> fetch(subscription, timeout, batchSize)));
-        return receive(messages, processTracer, deserializer)
-                .emitOn(this::runOnContext)
-                .onTermination().invoke(executorService::shutdown);
+        // the worker thread is created per subscription, so the result can be retried and subscribed to again
+        return Multi.createFrom().deferred(() -> {
+            final var executorService = Executors.newSingleThreadExecutor(ConsumerWorkerThread::new);
+            final var messages = pullSubscription(subscription(stream, consumer).runSubscriptionOn(executorService),
+                    subscription -> Multi.createBy().repeating()
+                            .uni(() -> Uni.createFrom().item(42).runSubscriptionOn(executorService))
+                            .whilst(v -> true)
+                            .onItem().transformToMultiAndConcatenate(v -> fetch(subscription, timeout, batchSize)));
+            return receive(messages, processTracer, deserializer)
+                    .emitOn(this::runOnContext)
+                    .onTermination().invoke(executorService::shutdown);
+        });
     }
 
     private <T> @NonNull Multi<Message<T>> subscribe(@NonNull final String stream,
             @NonNull final String consumer,
             @NonNull final Deserializer<T> deserializer) {
-        final var executorService = Executors.newSingleThreadExecutor(ConsumerWorkerThread::new);
-        final var consumerManagement = new ConsumerManagementImpl(stream, connection, context);
-        // the lookup does not hop to the client's context, so binding the subscription stays off the event loop
-        final var messages = Uni.combine().all().unis(jetStream(), consumerManagement.consumerInfo(consumer))
-                .asTuple()
-                .onItem()
-                .transformToMulti(tuple -> subscribe(stream, consumer, tuple.getItem1(),
-                        ConsumerConfiguration.of(tuple.getItem2().getConsumerConfiguration())));
-        return receive(messages, processTracer, deserializer)
-                .runSubscriptionOn(executorService)
-                .emitOn(this::runOnContext)
-                .onTermination().invoke(executorService::shutdown);
+        // the worker thread is created per subscription, so the result can be retried and subscribed to again
+        return Multi.createFrom().deferred(() -> {
+            final var executorService = Executors.newSingleThreadExecutor(ConsumerWorkerThread::new);
+            final var consumerManagement = new ConsumerManagementImpl(stream, connection, context);
+            // the lookup does not hop to the client's context, so binding the subscription stays off the event loop
+            final var messages = Uni.combine().all().unis(jetStream(), consumerManagement.consumerInfo(consumer))
+                    .asTuple()
+                    .onItem()
+                    .transformToMulti(tuple -> subscribe(stream, consumer, tuple.getItem1(),
+                            ConsumerConfiguration.of(tuple.getItem2().getConsumerConfiguration())));
+            return receive(messages, processTracer, deserializer)
+                    .runSubscriptionOn(executorService)
+                    .emitOn(this::runOnContext)
+                    .onTermination().invoke(executorService::shutdown);
+        });
     }
 
     /**
@@ -228,11 +234,30 @@ class ConsumerImpl implements Consumer {
                 .map(NativeConsumerContext::of);
     }
 
+    /**
+     * Subscribes to the given pull subscription for each subscriber, and unsubscribes it when the messages read from it
+     * complete, fail or are cancelled, so that no subscription is left behind on the connection.
+     */
+    private @NonNull Multi<Message<byte[]>> pullSubscription(@NonNull final Uni<NativeSubscription> subscription,
+            @NonNull final Function<NativeSubscription, Multi<Message<byte[]>>> messages) {
+        return Multi.createFrom().resourceFromUni(() -> subscription, messages)
+                .withFinalizer(this::unsubscribe);
+    }
+
     private @NonNull Uni<NativeSubscription> subscription(@NonNull final String stream, @NonNull final String consumer) {
         return jetStream()
                 .chain(jetStream -> Uni.createFrom().item(
                         Unchecked.supplier(() -> jetStream.subscribe(null, PullSubscribeOptions.bind(stream, consumer)))))
                 .map(NativeSubscription::of);
+    }
+
+    private void unsubscribe(@NonNull final NativeSubscription subscription) {
+        try {
+            subscription.unsubscribe();
+        } catch (RuntimeException e) {
+            // the connection may already be closed, which removes its subscriptions too
+            log.debugf(e, "Failed to unsubscribe: %s", e.getMessage());
+        }
     }
 
     private @NonNull Uni<Message<byte[]>> next(
@@ -274,10 +299,12 @@ class ConsumerImpl implements Consumer {
                             consumerConfiguration));
                 }
                 emitter.complete();
-            } catch (IllegalStateException e) {
-                emitter.complete(); // when the connection is closed
             } catch (Exception failure) {
-                emitter.fail(failure);
+                // including the IllegalStateException of a closed connection, which ends a pull subscription instead
+                // of repeating the fetch forever; a cancelled fetch fails because its subscription was released
+                if (!emitter.isCancelled()) {
+                    emitter.fail(failure);
+                }
             }
         });
     }

@@ -55,6 +55,7 @@ public class PublisherChannelConfigurationFactoryImpl implements PublisherChanne
                 .datasource(channelConfig.getDatasource())
                 .subject(channelConfig.getSubject().orElseThrow(
                         () -> new IllegalArgumentException(String.format("Missing subject for channel: %s", name))))
+                .maxInflight(maxInflight(name, channelConfig.getMaxInflight()))
                 .replySubject(nonBlank(channelConfig.getReplySubject()))
                 .replyTimeout(Optional.of(Duration.ofMillis(channelConfig.getReplyTimeout())))
                 .replyInactiveThreshold(Optional.of(Duration.ofMillis(channelConfig.getReplyInactiveThreshold())))
@@ -78,6 +79,14 @@ public class PublisherChannelConfigurationFactoryImpl implements PublisherChanne
                             + "' to an available handler id.",
                     e);
         }
+    }
+
+    private int maxInflight(final String channel, final int maxInflight) {
+        if (maxInflight < 1) {
+            throw new IllegalArgumentException(String.format(
+                    "Invalid max-inflight %d for channel: %s, must be at least 1", maxInflight, channel));
+        }
+        return maxInflight;
     }
 
     private Optional<String> nonBlank(final Optional<String> value) {

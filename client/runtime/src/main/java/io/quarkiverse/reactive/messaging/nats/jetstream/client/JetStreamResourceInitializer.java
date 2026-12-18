@@ -24,8 +24,8 @@ import io.quarkus.runtime.StartupEvent;
 import lombok.extern.jbosslog.JBossLog;
 
 /**
- * Configures the JetStream resources (streams, consumers, key-values, object stores) declared for the default
- * datasource and every named datasource on application startup.
+ * Connects the {@link Client} of the default datasource and of every named datasource on application startup, and
+ * configures the JetStream resources (streams, consumers, key-values, object stores) declared for them.
  * <p>
  * Observes {@link StartupEvent} with a priority just before {@link Interceptor.Priority#LIBRARY_BEFORE}, the priority
  * SmallRye Reactive Messaging wires its channels at when it is present, so every resource exists before a channel
@@ -52,6 +52,14 @@ public class JetStreamResourceInitializer {
 
     private void addJetstreamResources(String datasource, DataSourceConfiguration configuration) {
         final var client = Datasources.client(clients, datasource);
+        try {
+            // the bean is a client proxy: calling it creates, and so connects, the client now, on this thread and
+            // context, rather than on its first use
+            client.connectionStatus();
+        } catch (Exception failure) {
+            throw new RuntimeException(String.format("Failed to connect the JetStream client of datasource %s: %s",
+                    datasource, failure.getMessage()), failure);
+        }
         try {
             addStreamsIfAbsent(client, configuration.streams().values());
             addConsumersIfAbsent(client, configuration.consumers().values());

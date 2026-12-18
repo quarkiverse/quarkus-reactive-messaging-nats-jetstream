@@ -7,7 +7,9 @@ import java.util.Set;
 import java.util.TreeSet;
 
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.inject.Any;
 import jakarta.enterprise.inject.Default;
+import jakarta.enterprise.inject.Instance;
 
 import org.eclipse.microprofile.config.ConfigProvider;
 import org.jboss.jandex.AnnotationInstance;
@@ -15,7 +17,9 @@ import org.jboss.jandex.AnnotationTarget;
 import org.jboss.jandex.ClassInfo;
 import org.jboss.jandex.ClassType;
 import org.jboss.jandex.DotName;
+import org.jboss.jandex.ParameterizedType;
 
+import io.nats.client.ErrorListener;
 import io.nats.client.Options;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.Client;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.ClientBeanCreator;
@@ -32,6 +36,7 @@ import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.tracing.T
 import io.quarkus.arc.deployment.AdditionalBeanBuildItem;
 import io.quarkus.arc.deployment.ExcludedTypeBuildItem;
 import io.quarkus.arc.deployment.SyntheticBeanBuildItem;
+import io.quarkus.arc.deployment.UnremovableBeanBuildItem;
 import io.quarkus.arc.processor.BuiltinScope;
 import io.quarkus.deployment.Capabilities;
 import io.quarkus.deployment.Capability;
@@ -97,6 +102,15 @@ class NatsClientProcessor {
         buildProducer.produce(AdditionalBeanBuildItem.unremovableOf(ConnectionConfigurationMapperImpl.class));
         buildProducer.produce(AdditionalBeanBuildItem.unremovableOf(TlsContextFactoryImpl.class));
         buildProducer.produce(AdditionalBeanBuildItem.unremovableOf(JetStreamResourceInitializer.class));
+    }
+
+    /**
+     * Keeps the application's {@link ErrorListener} beans, which are only looked up by {@link ClientBeanCreator},
+     * selected by the datasource's identifier.
+     */
+    @BuildStep
+    UnremovableBeanBuildItem keepErrorListeners() {
+        return UnremovableBeanBuildItem.beanTypes(ErrorListener.class);
     }
 
     @BuildStep
@@ -176,6 +190,8 @@ class NatsClientProcessor {
                     .addInjectionPoint(ClassType.create(Serializer.class))
                     .addInjectionPoint(ClassType.create(TracerFactory.class))
                     .addInjectionPoint(ClassType.create(Vertx.class))
+                    .addInjectionPoint(ParameterizedType.create(Instance.class, ClassType.create(ErrorListener.class)),
+                            AnnotationInstance.builder(Any.class).build())
                     .param(ClientBeanCreator.DATASOURCE_PARAM, datasource)
                     .param(ClientBeanCreator.ALLOWED_PAYLOAD_TYPES_PARAM, allowedPayloadTypes)
                     .creator(ClientBeanCreator.class)

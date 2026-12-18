@@ -1,5 +1,6 @@
 package io.quarkiverse.reactive.messaging.nats.jetstream.client;
 
+import java.time.Duration;
 import java.util.Collection;
 import java.util.List;
 
@@ -9,6 +10,7 @@ import io.quarkiverse.reactive.messaging.nats.jetstream.client.connection.Connec
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.connection.NativeConnection;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.Serializer;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.tracing.TracerFactory;
+import io.vertx.core.internal.VertxInternal;
 import io.vertx.mutiny.core.Vertx;
 
 public class VertxClientFactory extends AbstractClientFactory {
@@ -40,15 +42,25 @@ public class VertxClientFactory extends AbstractClientFactory {
     Client create(@NonNull final NativeConnection connection,
             @NonNull final ClientThreadPool threadPool,
             @NonNull Serializer serializer,
-            @NonNull final ConnectionExecutor connectionExecutor) {
+            @NonNull final ConnectionExecutor connectionExecutor,
+            @NonNull Duration drainTimeout) {
         return new ClientImpl(
                 connection,
-                new VertxContext(vertx.getOrCreateContext(), threadPool.executorService()),
+                new VertxContext(newContext(), threadPool.executorService()),
                 threadPool,
                 connectionExecutor,
                 tracerFactory,
                 serializer,
-                payloadTypes);
+                payloadTypes,
+                drainTimeout);
     }
 
+    /**
+     * Creates a new event loop context for the client, instead of taking the caller's: a client created while handling
+     * a request would otherwise deliver every later result on that request's context, with its tracing and context
+     * data.
+     */
+    private io.vertx.mutiny.core.@NonNull Context newContext() {
+        return io.vertx.mutiny.core.Context.newInstance(((VertxInternal) vertx.getDelegate()).createEventLoopContext());
+    }
 }
