@@ -49,9 +49,4 @@ record StreamConfigurationImpl(@NonNull String name,
         boolean allowAtomicPublish,
         boolean allowBatched,
         @NonNull Optional<PersistMode> persistMode) implements StreamConfiguration {
-
-    @Override
-    public Optional<Set<String>> configuredSubjects() {
-        return Optional.of(subjects);
-    }
 }

@@ -4,7 +4,6 @@ import java.util.Map;
 
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.store.configuration.KeyValueConfiguration;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.store.configuration.ObjectStoreConfiguration;
-import io.quarkiverse.reactive.messaging.nats.jetstream.client.stream.configuration.StreamConfiguration;
 
 /**
  * Defines the configuration for a datasource. This interface provides access to configurations
@@ -32,7 +31,7 @@ public interface DataSourceConfiguration {
     /**
      * The stream configurations. The name of a stream defaults to its map key.
      */
-    Map<String, StreamConfiguration> streams();
+    Map<String, StreamConfigurationProperties> streams();
 
     /**
      * Retrieves a map containing the consumer configurations for a datasource.

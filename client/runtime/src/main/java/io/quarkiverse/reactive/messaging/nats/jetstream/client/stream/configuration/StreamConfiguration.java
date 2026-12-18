@@ -10,7 +10,6 @@ import org.jspecify.annotations.NonNull;
 import org.mapstruct.factory.Mappers;
 
 import io.smallrye.config.WithDefault;
-import io.smallrye.config.WithName;
 
 /**
  * The StreamConfiguration class specifies the configuration for creating a JetStream stream on the server.
@@ -181,22 +180,12 @@ public interface StreamConfiguration {
     Optional<Duration> duplicateWindow();
 
     /**
-     * The subjects of the stream. A mirror stream has no subjects, so they are optional.
+     * Gets the subjects for this stream configuration. A mirror stream has no subjects.
      *
-     * @return the configured subjects of the stream, empty when none are configured.
+     * @return the subjects of the stream, empty when it has none.
      */
     @NonNull
-    @WithName("subjects")
-    Optional<Set<String>> configuredSubjects();
-
-    /**
-     * Gets the subjects for this stream configuration.
-     *
-     * @return the subjects of the stream, or an empty set when none are configured.
-     */
-    default @NonNull Set<String> subjects() {
-        return configuredSubjects().orElse(Set.of());
-    }
+    Set<String> subjects();
 
     /**
      * Get the placement directives to consider when placing replicas of this stream,
