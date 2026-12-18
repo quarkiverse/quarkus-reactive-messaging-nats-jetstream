@@ -1,7 +1,6 @@
 package io.quarkiverse.reactive.messaging.nats.jetstream.client.configuration;
 
 import java.util.Map;
-import java.util.Optional;
 
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.store.configuration.KeyValueConfiguration;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.store.configuration.ObjectStoreConfiguration;
@@ -19,13 +18,14 @@ public interface DataSourceConfiguration {
      * credentials, SSL settings, connection timeouts, and other parameters required
      * to establish and manage a connection to the NATS server.
      *
-     * @return an {@link Optional} containing the {@link ConnectionConfiguration} for the datasource,
-     *         or an empty {@link Optional} if no connection configuration is defined.
+     * @return the {@link ConnectionConfiguration} for the datasource
      */
     ConnectionConfiguration connection();
 
     /**
-     * The configuration of the thread pool owned by the client of the datasource, used for publishing messages.
+     * The configuration of the thread pool owned by the client of the datasource. All blocking calls of the
+     * client run on it: publishing, {@code next} and {@code fetch}, and managing streams, consumers, key-value stores
+     * and object stores.
      */
     ThreadPoolConfiguration threadPool();
 
