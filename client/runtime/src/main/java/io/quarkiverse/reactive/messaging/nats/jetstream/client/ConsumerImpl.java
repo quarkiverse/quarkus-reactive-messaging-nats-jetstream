@@ -113,14 +113,20 @@ class ConsumerImpl implements Consumer {
     @Override
     public @NonNull <T> Multi<Message<T>> subscribe(@NonNull String stream,
             @NonNull String consumer) {
-        return subscribe(stream, consumer, byPayloadTypeHeader());
+        return subscribe(stream, consumer, byPayloadTypeHeader(), false);
+    }
+
+    @Override
+    public @NonNull <T> Multi<Message<T>> subscribeFailingOnMissedHeartbeats(@NonNull String stream,
+            @NonNull String consumer) {
+        return subscribe(stream, consumer, byPayloadTypeHeader(), true);
     }
 
     @Override
     public @NonNull <T> Multi<Message<T>> subscribe(@NonNull String stream,
             @NonNull String consumer,
             @NonNull Class<T> clazz) {
-        return subscribe(stream, consumer, byClass(clazz));
+        return subscribe(stream, consumer, byClass(clazz), false);
     }
 
     private <T> @NonNull Uni<Message<T>> next(@NonNull final String stream,
@@ -170,7 +176,8 @@ class ConsumerImpl implements Consumer {
 
     private <T> @NonNull Multi<Message<T>> subscribe(@NonNull final String stream,
             @NonNull final String consumer,
-            @NonNull final Deserializer<T> deserializer) {
+            @NonNull final Deserializer<T> deserializer,
+            final boolean failOnMissedHeartbeats) {
         // the worker thread is created per subscription, so the result can be retried and subscribed to again
         return Multi.createFrom().deferred(() -> {
             final var executorService = Executors.newSingleThreadExecutor(ConsumerWorkerThread::new);
@@ -183,7 +190,8 @@ class ConsumerImpl implements Consumer {
                     .asTuple()
                     .onItem()
                     .transformToMulti(tuple -> subscribe(stream, consumer, tuple.getItem1(),
-                            ConsumerConfiguration.of(tuple.getItem2().getConsumerConfiguration())));
+                            ConsumerConfiguration.of(tuple.getItem2().getConsumerConfiguration()),
+                            failOnMissedHeartbeats));
             return receive(messages, processTracer, deserializer, this::terminate)
                     .runSubscriptionOn(executorService)
                     .emitOn(this::runOnContext)
@@ -389,7 +397,8 @@ class ConsumerImpl implements Consumer {
             @NonNull String stream,
             @NonNull String consumer,
             @NonNull NativeJetStream jetStream,
-            @NonNull ConsumerConfiguration configuration) {
+            @NonNull ConsumerConfiguration configuration,
+            boolean failOnMissedHeartbeats) {
         return Multi.createFrom().emitter(emitter -> {
             final MessageHandler handler = msg -> {
                 if (!msg.isStatusMessage()) {
@@ -409,14 +418,16 @@ class ConsumerImpl implements Consumer {
             try {
                 final var subscription = jetStream.subscribe(null, dispatcher, handler, false,
                         PushSubscribeOptions.bind(stream, consumer));
-                // Missed idle heartbeats (only when the consumer has one) mean the consumer stopped delivering, for
-                // example because the server removed it while the connection was down, so the subscription fails
-                final var unregister = heartbeatAlarms.register(subscription,
-                        () -> emitter.fail(new HeartbeatAlarmException(stream, consumer)));
-                emitter.onTermination(() -> {
-                    unregister.run();
-                    closeDispatcher(dispatcher);
-                });
+                if (failOnMissedHeartbeats) {
+                    // Missed idle heartbeats (only when the consumer has one) mean the consumer stopped delivering, for
+                    // example because the server removed it while the connection was down, so the subscription fails
+                    final var unregister = heartbeatAlarms.register(subscription,
+                            () -> emitter.fail(new HeartbeatAlarmException(stream, consumer)));
+                    emitter.onTermination(() -> {
+                        unregister.run();
+                        closeDispatcher(dispatcher);
+                    });
+                }
                 log.debugf("Subscribed to push consumer '%s' on stream '%s'", consumer, stream);
             } catch (Exception e) {
                 emitter.fail(e);

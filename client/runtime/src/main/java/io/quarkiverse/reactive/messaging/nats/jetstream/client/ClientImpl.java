@@ -127,6 +127,12 @@ class ClientImpl implements Client {
     }
 
     @Override
+    public @NonNull <T> Multi<Message<T>> subscribeFailingOnMissedHeartbeats(@NonNull String stream,
+            @NonNull String consumer) {
+        return this.consumer.subscribeFailingOnMissedHeartbeats(stream, consumer);
+    }
+
+    @Override
     public @NonNull <T> Multi<Message<T>> subscribe(@NonNull String stream,
             @NonNull String consumer, @NonNull Class<T> clazz) {
         return this.consumer.subscribe(stream, consumer, clazz);

@@ -1,9 +1,12 @@
 package io.quarkiverse.reactive.messaging.nats.jetstream.client;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.fail;
+import static org.testcontainers.shaded.org.awaitility.Awaitility.await;
 
 import java.time.Duration;
 import java.util.Arrays;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -16,13 +19,15 @@ import org.jboss.shrinkwrap.api.spec.JavaArchive;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 
+import io.quarkiverse.reactive.messaging.nats.jetstream.client.consumer.HeartbeatAlarmException;
+import io.quarkiverse.reactive.messaging.nats.jetstream.client.consumer.SubscriptionException;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.Message;
 import io.quarkus.test.QuarkusExtensionTest;
 
 /**
  * A push subscription runs its dispatcher on the connection executor (the Quarkus worker pool), so cancelling it must
  * release the dispatcher; otherwise every cancelled subscription keeps a worker thread, and once the pool is
- * exhausted new subscriptions silently receive nothing.
+ * exhausted new subscriptions silently receive nothing. Missed idle heartbeats fail only a subscription that opts in.
  */
 public class PushSubscriptionTest {
     private static final Duration TIMEOUT = Duration.ofSeconds(10);
@@ -68,6 +73,51 @@ public class PushSubscriptionTest {
             subscription.cancel();
             client.consumerManagement("client-test").delete(consumer).await().atMost(TIMEOUT);
         }
+    }
+
+    @Test
+    void missedHeartbeatsDoNotFailAPushSubscription() throws InterruptedException {
+        final var failure = subscribeAndRemoveConsumer(false);
+
+        // The heartbeats are missed after three idle heartbeat intervals
+        Thread.sleep(3000);
+        assertThat(failure.get()).isNull();
+    }
+
+    @Test
+    void missedHeartbeatsFailASubscriptionThatOptsIn() {
+        final var failure = subscribeAndRemoveConsumer(true);
+
+        await().atMost(TIMEOUT).untilAsserted(() -> assertThat(failure.get())
+                .isInstanceOf(SubscriptionException.class)
+                .hasCauseInstanceOf(HeartbeatAlarmException.class));
+    }
+
+    /**
+     * Subscribes to a push consumer with an idle heartbeat and removes the consumer, so that its heartbeats stop.
+     *
+     * @return the failure of the subscription, if any
+     */
+    private AtomicReference<Throwable> subscribeAndRemoveConsumer(boolean failOnMissedHeartbeats) {
+        final var consumer = "push-heartbeat-" + UUID.randomUUID();
+        client.consumerManagement("client-test")
+                .addIfAbsent(new PushConsumerConfiguration(consumer, "client-test.push", "_push." + consumer,
+                        Optional.of(Duration.ofMillis(500))))
+                .await().atMost(TIMEOUT);
+        final var failure = new AtomicReference<Throwable>();
+        final var received = new CountDownLatch(1);
+        final var messages = failOnMissedHeartbeats
+                ? client.<String> subscribeFailingOnMissedHeartbeats("client-test", consumer)
+                : client.<String> subscribe("client-test", consumer);
+        messages.subscribe().with(message -> {
+            received.countDown();
+            message.ack();
+        }, failure::set);
+        client.publish(Message.of("heartbeat"), "client-test", "client-test.push").await().atMost(TIMEOUT);
+        await().atMost(TIMEOUT).until(() -> received.getCount() == 0);
+
+        client.consumerManagement("client-test").delete(consumer).await().atMost(TIMEOUT);
+        return failure;
     }
 
     private static long runningDispatchers() {

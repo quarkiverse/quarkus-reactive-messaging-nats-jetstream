@@ -198,7 +198,8 @@ public class RequestReplyImpl<Req, Rep> extends MutinyEmitterImpl<Req> implement
         return Uni.createFrom().item(Unchecked.supplier(() -> {
             log.debugf("Starting reply subscription of consumer '%s' for channel '%s'", consumer.name(),
                     channelConfiguration.name());
-            final var cancellable = client.<Rep> subscribe(channelConfiguration.stream(), consumer.name())
+            final var cancellable = client.<Rep> subscribeFailingOnMissedHeartbeats(channelConfiguration.stream(),
+                    consumer.name())
                     .map(Messages::incoming)
                     .subscribe().with(this::onReply, failure -> onSubscriptionFailure(setup.get(), failure));
             return new ReplySubscription(client, consumer, cancellable);
