@@ -182,6 +182,7 @@ mp.messaging.outgoing.orders-out.subject=orders
 | mp.messaging.outgoing.[channel-name].reply.subject | The subject on which replies are expected | String | `<subject>.replies`
 | mp.messaging.outgoing.[channel-name].reply.timeout | How long to wait for a reply in milliseconds | Long | 5000
 | mp.messaging.outgoing.[channel-name].reply.inactive-threshold | How long NATS keeps an idle request/reply consumer before reclaiming it, in milliseconds | Long | 60000
+| mp.messaging.outgoing.[channel-name].reply.idle-heartbeat | How often NATS sends an idle heartbeat to the request/reply consumer, in milliseconds. Three missed heartbeats reset the reply subscription. `0` disables the heartbeat | Long | 5000
 | mp.messaging.outgoing.[channel-name].reply.correlation-id.handler | The `@Identifier` of the `CorrelationIdHandler` bean used to generate and parse correlation ids | String | uuid
 | mp.messaging.outgoing.[channel-name].reply.failure.handler | The `@Identifier` of the `ReplyFailureHandler` bean used to turn reply payloads into failures | String |
 |======
@@ -192,6 +193,7 @@ The correlation id travels in the NATS message header `message.correlation-id`; 
 
 - Every requestor instance creates its own *non-durable* consumer on the shared reply subject (`deliver_policy=new`, `max_deliver=1`) and receives every reply; replies are demultiplexed by correlation id and non-matches are acknowledged and discarded. This trades a little extra network traffic for zero instance identity: requestors and repliers can scale independently.
 - Idle consumers are reclaimed by NATS after `reply.inactive-threshold`, so no consumer leaks accumulate.
+- A reply consumer reclaimed while the application was disconnected for longer than `reply.inactive-threshold` is detected by its missed idle heartbeats (`reply.idle-heartbeat`): the pending replies fail, and the next request creates a new reply consumer.
 - If publishing the request fails, the returned `Uni` fails with `PublishException`.
 - If a reply payload should be treated as an error, provide a CDI bean implementing `ReplyFailureHandler` (selected per channel via `reply.failure.handler`) and return the failure from it; the caller's `Uni` fails with that error.
 - To observe in-flight requests, use `RequestReply.getPendingReplies()`; pending entries are removed on completion, failure, timeout and shutdown.

@@ -7,6 +7,7 @@ import java.util.List;
 import org.jspecify.annotations.NonNull;
 
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.connection.ConnectionExecutor;
+import io.quarkiverse.reactive.messaging.nats.jetstream.client.connection.HeartbeatAlarms;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.connection.NativeConnection;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.Serializer;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.tracing.TracerFactory;
@@ -43,12 +44,14 @@ public class VertxClientFactory extends AbstractClientFactory {
             @NonNull final ClientThreadPool threadPool,
             @NonNull Serializer serializer,
             @NonNull final ConnectionExecutor connectionExecutor,
+            @NonNull final HeartbeatAlarms heartbeatAlarms,
             @NonNull Duration drainTimeout) {
         return new ClientImpl(
                 connection,
                 new VertxContext(newContext(), threadPool.executorService()),
                 threadPool,
                 connectionExecutor,
+                heartbeatAlarms,
                 tracerFactory,
                 serializer,
                 payloadTypes,

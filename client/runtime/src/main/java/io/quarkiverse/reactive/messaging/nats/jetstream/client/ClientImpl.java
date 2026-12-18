@@ -6,6 +6,7 @@ import java.util.concurrent.TimeUnit;
 import org.jspecify.annotations.NonNull;
 
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.connection.ConnectionExecutor;
+import io.quarkiverse.reactive.messaging.nats.jetstream.client.connection.HeartbeatAlarms;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.connection.NativeConnection;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.consumer.Consumer;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.consumer.ConsumerManagement;
@@ -39,6 +40,7 @@ class ClientImpl implements Client {
             @NonNull Context context,
             @NonNull ClientThreadPool threadPool,
             @NonNull ConnectionExecutor connectionExecutor,
+            @NonNull HeartbeatAlarms heartbeatAlarms,
             @NonNull TracerFactory tracerFactory,
             @NonNull Serializer serializer,
             @NonNull PayloadTypes payloadTypes,
@@ -49,7 +51,8 @@ class ClientImpl implements Client {
         this.connectionExecutor = connectionExecutor;
         this.drainTimeout = drainTimeout;
         this.publisher = new PublisherImpl(connection, context, serializer, tracerFactory);
-        this.consumer = new ConsumerImpl(connection, context, serializer, payloadTypes, tracerFactory);
+        this.consumer = new ConsumerImpl(connection, context, serializer, payloadTypes, tracerFactory,
+                heartbeatAlarms);
         this.streamManagement = new StreamManagementImpl(connection, context);
         this.keyValueManagement = new KeyValueManagementImpl(connection, context);
         this.objectStoreManagement = new ObjectStoreManagementImpl(connection, context);

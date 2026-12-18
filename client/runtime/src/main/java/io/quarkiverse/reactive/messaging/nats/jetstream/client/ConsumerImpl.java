@@ -11,6 +11,7 @@ import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
 import io.nats.client.*;
+import io.quarkiverse.reactive.messaging.nats.jetstream.client.connection.HeartbeatAlarms;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.connection.NativeConnection;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.consumer.*;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.consumer.Consumer;
@@ -34,18 +35,21 @@ class ConsumerImpl implements Consumer {
     private final PayloadTypes payloadTypes;
     private final Tracer receiveTracer;
     private final Tracer processTracer;
+    private final HeartbeatAlarms heartbeatAlarms;
 
     ConsumerImpl(@NonNull final NativeConnection connection,
             @NonNull final Context context,
             @NonNull final Serializer serializer,
             @NonNull final PayloadTypes payloadTypes,
-            @NonNull final TracerFactory tracerFactory) {
+            @NonNull final TracerFactory tracerFactory,
+            @NonNull final HeartbeatAlarms heartbeatAlarms) {
         this.connection = connection;
         this.context = context;
         this.serializer = serializer;
         this.payloadTypes = payloadTypes;
         this.receiveTracer = tracerFactory.create(Operation.RECEIVE);
         this.processTracer = tracerFactory.create(Operation.PROCESS);
+        this.heartbeatAlarms = heartbeatAlarms;
     }
 
     @Override
@@ -332,7 +336,16 @@ class ConsumerImpl implements Consumer {
             final var dispatcher = connection().createDispatcher(handler);
             emitter.onTermination(() -> closeDispatcher(dispatcher));
             try {
-                jetStream.subscribe(null, dispatcher, handler, false, PushSubscribeOptions.bind(stream, consumer));
+                final var subscription = jetStream.subscribe(null, dispatcher, handler, false,
+                        PushSubscribeOptions.bind(stream, consumer));
+                // Missed idle heartbeats (only when the consumer has one) mean the consumer stopped delivering, for
+                // example because the server removed it while the connection was down, so the subscription fails
+                final var unregister = heartbeatAlarms.register(subscription,
+                        () -> emitter.fail(new HeartbeatAlarmException(stream, consumer)));
+                emitter.onTermination(() -> {
+                    unregister.run();
+                    closeDispatcher(dispatcher);
+                });
                 log.debugf("Subscribed to push consumer '%s' on stream '%s'", consumer, stream);
             } catch (Exception e) {
                 emitter.fail(e);
