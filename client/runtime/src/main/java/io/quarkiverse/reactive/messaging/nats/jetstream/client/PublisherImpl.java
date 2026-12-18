@@ -85,7 +85,9 @@ class PublisherImpl implements Publisher {
             @NonNull final String stream,
             @NonNull final String subject) {
         return Uni.createFrom().item(Unchecked.supplier(() -> {
-            final var headers = message.getMetadata(PublishHeaders.class).orElseGet(PublishHeaders::of);
+            // A copy, so that the caller's headers stay unchanged and a republished message gets a fresh message id
+            final var headers = PublishHeaders.of();
+            message.getMetadata(PublishHeaders.class).ifPresent(headers::putAll);
             if (headers.messageId().isEmpty()) {
                 headers.setMessageId(UUID.randomUUID().toString());
             }
@@ -112,15 +114,16 @@ class PublisherImpl implements Publisher {
     }
 
     private <T> @NonNull String subject(@NonNull final Message<T> message, @NonNull final String subject) {
-        // Replier auto-routing: a reply flowing from an incoming channel carries the requestor's advertised reply
-        // subject; it wins over the channel-configured subject (which may only be a prefix).
-        final var replySubject = message.getMetadata(MessageHeaders.class).flatMap(MessageHeaders::replySubject);
-        if (replySubject.isPresent()) {
-            return replySubject.get();
+        final var explicit = message.getMetadata(PublishHeaders.class).flatMap(PublishHeaders::subject);
+        if (explicit.isEmpty()) {
+            // Replier auto-routing: a reply flowing from an incoming channel carries the requestor's advertised reply
+            // subject; it wins over the channel-configured subject (which may only be a prefix).
+            final var replySubject = message.getMetadata(MessageHeaders.class).flatMap(MessageHeaders::replySubject);
+            if (replySubject.isPresent()) {
+                return replySubject.get();
+            }
         }
-        final var result = message.getMetadata(PublishHeaders.class)
-                .flatMap(PublishHeaders::subject)
-                .orElse(subject);
+        final var result = explicit.orElse(subject);
         if (!Subjects.matches(subject, result)) {
             throw new IllegalArgumentException(
                     String.format("Subject %s does not match the subject pattern %s", result, subject));

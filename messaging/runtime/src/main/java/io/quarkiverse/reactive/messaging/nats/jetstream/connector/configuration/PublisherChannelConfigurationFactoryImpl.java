@@ -57,6 +57,7 @@ public class PublisherChannelConfigurationFactoryImpl implements PublisherChanne
                         () -> new IllegalArgumentException(String.format("Missing subject for channel: %s", name))))
                 .maxInflight(maxInflight(name, channelConfig.getMaxInflight()))
                 .replySubject(nonBlank(channelConfig.getReplySubject()))
+                .replyRoute(channelConfig.getReplyRoute())
                 .replyTimeout(Optional.of(Duration.ofMillis(channelConfig.getReplyTimeout())))
                 .replyInactiveThreshold(Optional.of(Duration.ofMillis(channelConfig.getReplyInactiveThreshold())))
                 .replyIdleHeartbeat(replyIdleHeartbeat(name, channelConfig.getReplyIdleHeartbeat()))

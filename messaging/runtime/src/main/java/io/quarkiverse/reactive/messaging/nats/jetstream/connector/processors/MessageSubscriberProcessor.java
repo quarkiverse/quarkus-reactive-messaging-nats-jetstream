@@ -8,6 +8,8 @@ import org.jspecify.annotations.NonNull;
 
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.Client;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.Subjects;
+import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.Headers;
+import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.MessageHeaders;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.stream.api.Stream;
 import io.quarkiverse.reactive.messaging.nats.jetstream.connector.configuration.ChannelConfiguration;
 import io.quarkiverse.reactive.messaging.nats.jetstream.connector.configuration.PublisherChannelConfiguration;
@@ -175,10 +177,29 @@ public class MessageSubscriberProcessor<T> implements MessageProcessor {
                 failure.set(reason);
                 return message.nack(reason, metadata);
             });
-            return client.publish(Messages.outgoing(tracked), channelConfiguration.stream(), channelConfiguration.subject())
+            return client.publish(outgoing(tracked), channelConfiguration.stream(), channelConfiguration.subject())
                     .onItem().transformToUni(published -> failure.get() == null
                             ? Uni.createFrom().item(message)
                             : Uni.createFrom().failure(failure.get()));
         });
+    }
+
+    /**
+     * With {@code reply.route=false} the channel publishes to its own subject: the reply subject of a request the
+     * message was produced from is dropped from a copy of the propagated incoming headers.
+     */
+    private io.quarkiverse.reactive.messaging.nats.jetstream.client.message.Message<T> outgoing(Message<T> message) {
+        final var outgoing = Messages.outgoing(message);
+        if (channelConfiguration.replyRoute()) {
+            return outgoing;
+        }
+        return outgoing.getMetadata(MessageHeaders.class)
+                .filter(headers -> headers.containsKey(Headers.MESSAGE_REPLY_SUBJECT_HEADER))
+                .map(headers -> {
+                    final var copy = (MessageHeaders) headers.clone();
+                    copy.remove(Headers.MESSAGE_REPLY_SUBJECT_HEADER);
+                    return outgoing.withMetadata(outgoing.getMetadata().with(copy));
+                })
+                .orElse(outgoing);
     }
 }
