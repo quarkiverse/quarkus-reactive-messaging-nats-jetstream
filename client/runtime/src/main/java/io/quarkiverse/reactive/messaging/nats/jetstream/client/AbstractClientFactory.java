@@ -1,5 +1,7 @@
 package io.quarkiverse.reactive.messaging.nats.jetstream.client;
 
+import java.time.Duration;
+
 import org.jspecify.annotations.NonNull;
 
 import io.nats.client.Nats;
@@ -26,7 +28,7 @@ abstract class AbstractClientFactory implements ClientFactory {
             connectionExecutor = ConnectionExecutor.of();
             connection = NativeConnection
                     .of(Nats.connect(createConnectionOptions(configuration, connectionExecutor)));
-            return create(connection, threadPool, serializer, connectionExecutor);
+            return create(connection, threadPool, serializer, connectionExecutor, configuration.drainTimeout());
         } catch (Exception e) {
             if (connection != null) {
                 closeConnection(connection);
@@ -44,7 +46,8 @@ abstract class AbstractClientFactory implements ClientFactory {
     abstract @NonNull Client create(@NonNull final NativeConnection connection,
             @NonNull final ClientThreadPool threadPool,
             @NonNull Serializer serializer,
-            @NonNull final ConnectionExecutor connectionExecutor);
+            @NonNull final ConnectionExecutor connectionExecutor,
+            @NonNull Duration drainTimeout);
 
     /**
      * Stops the reader and writer loops of a connection that failed to start up, so that the executor running them
