@@ -23,8 +23,8 @@ import io.quarkus.test.QuarkusExtensionTest;
 
 /**
  * Streams and key-value stores configured with mirrors and sources are created on the server exactly as configured.
- * Every assertion reads the configuration back from the server. Mirror streams are created through the {@link Client}
- * because a stream configured in {@code application.properties} requires subjects, which a mirror cannot have.
+ * Every assertion reads the configuration back from the server. Mirror streams are created both from
+ * {@code application.properties}, where a mirror stream has no subjects, and through the {@link Client}.
  */
 public class MirrorAndSourceTest {
     private static final Duration TIMEOUT = Duration.ofSeconds(10);
@@ -81,6 +81,30 @@ public class MirrorAndSourceTest {
                 startTime -> assertThat(startTime.toInstant()).isEqualTo(Instant.parse("2026-01-02T03:04:05Z")));
         assertThat(mirror.subjectTransforms()).extracting(SubjectTransform::source, SubjectTransform::destination)
                 .containsExactly(tuple("origin.>", "mirrored.>"));
+    }
+
+    @Test
+    void mirrorStreamIsCreatedFromConfigurationWithoutSubjects() {
+        final var configuration = streamConfiguration("configured-mirror");
+
+        assertThat(configuration.subjects()).isEmpty();
+        assertThat(configuration.mirror()).hasValueSatisfying(mirror -> {
+            assertThat(mirror.name()).isEqualTo("origin");
+            assertThat(mirror.startSequence()).isZero();
+        });
+    }
+
+    @Test
+    void sourceNeedsOnlyItsName() {
+        assertThat(streamConfiguration("minimal-sourced").sources()).extracting(Source::name, Source::startSequence)
+                .containsExactly(tuple("origin", 0L));
+    }
+
+    @Test
+    void keyValueStoreIsCreatedWithSources() {
+        final var status = client.keyValue("kv-sourced").status().await().atMost(TIMEOUT);
+
+        assertThat(status.configuration().sources()).extracting(Source::name).containsExactly("KV_kv-origin");
     }
 
     @Test
