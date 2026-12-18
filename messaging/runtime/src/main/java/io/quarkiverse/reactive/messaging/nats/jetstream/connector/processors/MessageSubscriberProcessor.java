@@ -5,6 +5,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.microprofile.reactive.messaging.Message;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.Client;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.Subjects;
@@ -140,6 +141,7 @@ public class MessageSubscriberProcessor<T> implements MessageProcessor {
      * gone. Replaces any verification still in progress.
      */
     private void recover() {
+        replaceVerification(null);
         final var cancellable = verifyStreamAndSubject()
                 .subscribe().with(
                         stream -> log.debugf("Channel %s stays not ready until a publish succeeds",
@@ -149,7 +151,8 @@ public class MessageSubscriberProcessor<T> implements MessageProcessor {
                                 verify(true);
                             }
                         });
-        replaceVerification(cancellable);
+        // the check may have completed already (and started a verification, which must not be replaced)
+        verification.compareAndSet(null, cancellable);
     }
 
     /**
@@ -175,7 +178,7 @@ public class MessageSubscriberProcessor<T> implements MessageProcessor {
         replaceVerification(cancellable);
     }
 
-    private void replaceVerification(Cancellable cancellable) {
+    private void replaceVerification(@Nullable Cancellable cancellable) {
         final var previous = verification.getAndSet(cancellable);
         if (previous != null) {
             previous.cancel();
