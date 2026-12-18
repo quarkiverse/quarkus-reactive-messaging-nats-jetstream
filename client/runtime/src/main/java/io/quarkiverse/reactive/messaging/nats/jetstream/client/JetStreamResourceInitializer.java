@@ -21,7 +21,6 @@ import io.quarkiverse.reactive.messaging.nats.jetstream.client.store.configurati
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.store.configuration.ObjectStoreConfiguration;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.stream.configuration.StreamConfiguration;
 import io.quarkus.runtime.StartupEvent;
-import io.smallrye.common.annotation.Identifier;
 import lombok.extern.jbosslog.JBossLog;
 
 /**
@@ -49,8 +48,8 @@ public class JetStreamResourceInitializer {
     }
 
     private void addJetstreamResources(String datasource, DataSourceConfiguration configuration) {
+        final var client = Datasources.client(clients, datasource);
         try {
-            final var client = clients.select(Identifier.Literal.of(datasource)).get();
             addStreamsIfAbsent(client, configuration.streams().values());
             addConsumersIfAbsent(client, configuration.consumers().values());
             addKeyValuesIfAbsent(client, configuration.keyValues().values());
