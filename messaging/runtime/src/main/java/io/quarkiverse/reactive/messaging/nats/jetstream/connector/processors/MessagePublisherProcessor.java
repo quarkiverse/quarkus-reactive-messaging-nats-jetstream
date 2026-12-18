@@ -145,7 +145,8 @@ public class MessagePublisherProcessor<T> implements MessageProcessor {
                 .onItem().transformToMulti(ignored -> Multi.createFrom().empty());
         // the failures stream ends with the messages, so that the merged stream ends with them too
         return Multi.createBy().merging().streams(
-                messages.map(message -> Messages.incoming(message, channelConfiguration.ackMode(), failureStrategy, failChannel))
+                messages.map(
+                        message -> Messages.incoming(message, channelConfiguration.ackMode(), failureStrategy, failChannel))
                         .onTermination().invoke(() -> channelFailure.complete(null)),
                 failures);
     }
