@@ -22,16 +22,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.testcontainers.shaded.org.awaitility.Awaitility;
 
-import io.quarkiverse.reactive.messaging.nats.jetstream.client.configuration.ClientConfiguration;
-import io.quarkiverse.reactive.messaging.nats.jetstream.client.configuration.ConnectionConfigurationMapper;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.deployment.container.JetStreamContainer;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.deployment.container.JetStreamContainerConfiguration;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.Message;
-import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.Serializer;
-import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.tracing.TracerFactory;
 import io.quarkus.test.QuarkusExtensionTest;
 import io.smallrye.mutiny.Uni;
-import io.vertx.mutiny.core.Vertx;
 import tools.jackson.databind.ObjectMapper;
 
 /**
@@ -70,7 +65,8 @@ public class SubscriptionReleaseTest {
 
     @RegisterExtension
     static final QuarkusExtensionTest config = new QuarkusExtensionTest()
-            .setArchiveProducer(() -> ShrinkWrap.create(JavaArchive.class).addClass(ClientConsumerConfiguration.class))
+            .setArchiveProducer(() -> ShrinkWrap.create(JavaArchive.class).addClasses(ClientConsumerConfiguration.class,
+                    SecondClients.class))
             .overrideConfigKey("quarkus.messaging.nats.devservices.enabled", "false")
             .overrideConfigKey("quarkus.messaging.nats.connection.servers", System.getProperty(SERVERS_PROPERTY))
             .overrideConfigKey("quarkus.messaging.nats.connection.username", USERNAME)
@@ -80,19 +76,7 @@ public class SubscriptionReleaseTest {
             .overrideConfigKey("quarkus.messaging.nats.streams.release.storage-type", "memory");
 
     @Inject
-    Vertx vertx;
-
-    @Inject
-    TracerFactory tracerFactory;
-
-    @Inject
-    Serializer serializer;
-
-    @Inject
-    ClientConfiguration clientConfiguration;
-
-    @Inject
-    ConnectionConfigurationMapper connectionConfigurationMapper;
+    SecondClients secondClients;
 
     @AfterAll
     static void stopNats() throws Exception {
@@ -103,7 +87,7 @@ public class SubscriptionReleaseTest {
 
     @Test
     void fetchReleasesItsSubscription() throws Exception {
-        try (var client = createClient()) {
+        try (var client = secondClients.create()) {
             final var subject = subject();
             final var consumer = addConsumer(client, subject);
             final var before = subscriptions(client);
@@ -122,7 +106,7 @@ public class SubscriptionReleaseTest {
 
     @Test
     void cancelledSubscriptionReleasesItsSubscription() throws Exception {
-        try (var client = createClient()) {
+        try (var client = secondClients.create()) {
             final var subject = subject();
             final var consumer = addConsumer(client, subject);
             final var before = subscriptions(client);
@@ -143,7 +127,7 @@ public class SubscriptionReleaseTest {
 
     @Test
     void retriedSubscriptionReleasesThePreviousSubscriptionAndKeepsReceiving() throws Exception {
-        try (var client = createClient()) {
+        try (var client = secondClients.create()) {
             final var subject = subject();
             final var consumer = addConsumer(client, subject);
             final var before = subscriptions(client);
@@ -180,7 +164,7 @@ public class SubscriptionReleaseTest {
 
     @Test
     void subscriptionCanBeSubscribedAgain() throws Exception {
-        try (var client = createClient()) {
+        try (var client = secondClients.create()) {
             final var subject = subject();
             final var consumer = addConsumer(client, subject);
             final var subscribe = client.<String> subscribe(STREAM, consumer, FETCH_TIMEOUT, 10, String.class);
@@ -197,7 +181,7 @@ public class SubscriptionReleaseTest {
 
     @Test
     void closedConnectionEndsPullSubscriptionWithFailure() throws Exception {
-        try (var client = createClient()) {
+        try (var client = secondClients.create()) {
             final var consumer = addConsumer(client, subject());
             final var failure = new AtomicReference<Throwable>();
             final var workersBefore = consumerWorkers();
@@ -212,12 +196,6 @@ public class SubscriptionReleaseTest {
             Awaitility.await().atMost(TIMEOUT)
                     .untilAsserted(() -> assertThat(consumerWorkers()).isSubsetOf(workersBefore));
         }
-    }
-
-    private Client createClient() {
-        final var configuration = connectionConfigurationMapper.map(clientConfiguration.connection());
-        return new VertxClientFactory(vertx, tracerFactory).create(configuration, clientConfiguration.threadPool(),
-                serializer);
     }
 
     private static String subject() {

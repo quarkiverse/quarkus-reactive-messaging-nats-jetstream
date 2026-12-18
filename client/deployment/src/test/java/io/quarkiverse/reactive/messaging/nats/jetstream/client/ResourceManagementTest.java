@@ -7,17 +7,13 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.logging.Handler;
 import java.util.logging.Level;
-import java.util.logging.LogRecord;
 
 import jakarta.inject.Inject;
 
-import org.jboss.logmanager.ExtLogRecord;
 import org.jboss.shrinkwrap.api.ShrinkWrap;
 import org.jboss.shrinkwrap.api.spec.JavaArchive;
 import org.junit.jupiter.api.AfterEach;
@@ -48,7 +44,8 @@ public class ResourceManagementTest {
     @RegisterExtension
     static final QuarkusExtensionTest config = new QuarkusExtensionTest()
             .setArchiveProducer(
-                    () -> ShrinkWrap.create(JavaArchive.class).addClasses(Data.class, ClientConsumerConfiguration.class))
+                    () -> ShrinkWrap.create(JavaArchive.class).addClasses(Data.class, ClientConsumerConfiguration.class,
+                            LogCapture.class))
             .withConfigurationResource("application-client.properties")
             // a single event loop, so that a test can block it and show which calls depend on it
             .overrideConfigKey("quarkus.vertx.event-loops-pool-size", "1");
@@ -59,33 +56,20 @@ public class ResourceManagementTest {
     @Inject
     Vertx vertx;
 
-    private final List<String> warnings = new CopyOnWriteArrayList<>();
-    private final Handler warningCollector = new Handler() {
-        @Override
-        public void publish(LogRecord record) {
-            if (record.getLevel().intValue() >= Level.WARNING.intValue()) {
-                warnings.add(record instanceof ExtLogRecord extLogRecord ? extLogRecord.getFormattedMessage()
-                        : record.getMessage());
-            }
-        }
-
-        @Override
-        public void flush() {
-        }
-
-        @Override
-        public void close() {
-        }
-    };
+    private LogCapture logs;
 
     @BeforeEach
     void collectWarnings() {
-        java.util.logging.Logger.getLogger("").addHandler(warningCollector);
+        logs = LogCapture.of("io.quarkiverse.reactive.messaging.nats.jetstream");
     }
 
     @AfterEach
     void stopCollectingWarnings() {
-        java.util.logging.Logger.getLogger("").removeHandler(warningCollector);
+        logs.close();
+    }
+
+    private List<String> warnings() {
+        return logs.messages(Level.WARNING);
     }
 
     @Test
@@ -227,7 +211,7 @@ public class ResourceManagementTest {
         assertThat(client.nativeConnection().objectStoreManagement().getStatus(objectStoreBucket).getBucketName())
                 .isEqualTo(objectStoreBucket);
 
-        assertThat(warnings).noneMatch(warning -> warning.contains(stream) || warning.contains(keyValueBucket)
+        assertThat(warnings()).noneMatch(warning -> warning.contains(stream) || warning.contains(keyValueBucket)
                 || warning.contains(objectStoreBucket));
     }
 
@@ -258,7 +242,7 @@ public class ResourceManagementTest {
                 .name(stream).subjects(stream + ".a").storageType(StorageType.Memory).maxAge(Duration.ofHours(2)).build()))
                 .await().atMost(TIMEOUT);
 
-        assertThat(warnings).anyMatch(warning -> warning.contains(stream) && warning.contains("max-age"));
+        assertThat(warnings()).anyMatch(warning -> warning.contains(stream) && warning.contains("max-age"));
         assertThat(serverStream(stream).getMaxAge()).isEqualTo(Duration.ofHours(1));
     }
 
@@ -273,7 +257,7 @@ public class ResourceManagementTest {
         client.consumerManagement(stream).addIfAbsent(ConsumerConfiguration.of(io.nats.client.api.ConsumerConfiguration
                 .builder().name(consumer).durable(consumer).ackWait(Duration.ofSeconds(60)).build())).await().atMost(TIMEOUT);
 
-        assertThat(warnings).anyMatch(warning -> warning.contains(consumer) && warning.contains("acknowledge-wait"));
+        assertThat(warnings()).anyMatch(warning -> warning.contains(consumer) && warning.contains("acknowledge-wait"));
     }
 
     @Test
@@ -286,7 +270,7 @@ public class ResourceManagementTest {
                 .builder().name(bucket).maxHistoryPerKey(5).storageType(StorageType.Memory).build()))
                 .await().atMost(TIMEOUT);
 
-        assertThat(warnings).anyMatch(warning -> warning.contains(bucket) && warning.contains("max-history-per-key"));
+        assertThat(warnings()).anyMatch(warning -> warning.contains(bucket) && warning.contains("max-history-per-key"));
     }
 
     @Test
@@ -299,7 +283,7 @@ public class ResourceManagementTest {
                 .builder().name(bucket).storageType(StorageType.Memory).description("changed").build()))
                 .await().atMost(TIMEOUT);
 
-        assertThat(warnings).anyMatch(warning -> warning.contains(bucket) && warning.contains("description"));
+        assertThat(warnings()).anyMatch(warning -> warning.contains(bucket) && warning.contains("description"));
     }
 
     private interface Action {

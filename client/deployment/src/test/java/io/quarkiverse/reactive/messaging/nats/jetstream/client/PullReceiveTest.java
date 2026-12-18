@@ -19,14 +19,9 @@ import org.junit.jupiter.api.extension.RegisterExtension;
 import org.testcontainers.shaded.org.awaitility.Awaitility;
 
 import io.nats.client.Dispatcher;
-import io.quarkiverse.reactive.messaging.nats.jetstream.client.configuration.ClientConfiguration;
-import io.quarkiverse.reactive.messaging.nats.jetstream.client.configuration.ConnectionConfigurationMapper;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.Message;
-import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.Serializer;
-import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.tracing.TracerFactory;
 import io.quarkus.test.QuarkusExtensionTest;
 import io.smallrye.mutiny.Uni;
-import io.vertx.mutiny.core.Vertx;
 
 /**
  * {@code next}, {@code fetch} and push {@code subscribe} tell "no message" apart from "broken", never lose a message
@@ -39,32 +34,21 @@ public class PullReceiveTest {
     @RegisterExtension
     static final QuarkusExtensionTest config = new QuarkusExtensionTest()
             .setArchiveProducer(
-                    () -> ShrinkWrap.create(JavaArchive.class).addClasses(Data.class, ClientConsumerConfiguration.class))
+                    () -> ShrinkWrap.create(JavaArchive.class).addClasses(Data.class, ClientConsumerConfiguration.class,
+                            SecondClients.class))
             .withConfigurationResource("application-client.properties");
 
     @Inject
     Client client;
 
     @Inject
-    Vertx vertx;
-
-    @Inject
-    TracerFactory tracerFactory;
-
-    @Inject
-    Serializer serializer;
-
-    @Inject
-    ClientConfiguration clientConfiguration;
-
-    @Inject
-    ConnectionConfigurationMapper connectionConfigurationMapper;
+    SecondClients secondClients;
 
     @Test
     void nextFailsWhenTheConnectionClosesWhileWaiting() throws Exception {
         final var subject = subject();
         final var consumer = consumer(subject);
-        final var closingClient = createClient();
+        final var closingClient = secondClients.create();
         try {
             final var result = closingClient.<Data> next(STREAM, consumer, Duration.ofSeconds(5))
                     .subscribeAsCompletionStage();
@@ -209,12 +193,6 @@ public class PullReceiveTest {
 
     private void ack(Message<?> message) {
         Uni.createFrom().completionStage(message.ack()).await().atMost(TIMEOUT);
-    }
-
-    private Client createClient() {
-        final var configuration = connectionConfigurationMapper.map(clientConfiguration.connection());
-        return new VertxClientFactory(vertx, tracerFactory).create(configuration, clientConfiguration.threadPool(),
-                serializer);
     }
 
     /**
