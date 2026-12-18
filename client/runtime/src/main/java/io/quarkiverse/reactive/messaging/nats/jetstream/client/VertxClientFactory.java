@@ -1,5 +1,8 @@
 package io.quarkiverse.reactive.messaging.nats.jetstream.client;
 
+import java.util.Collection;
+import java.util.List;
+
 import org.jspecify.annotations.NonNull;
 
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.connection.ConnectionExecutor;
@@ -7,12 +10,30 @@ import io.quarkiverse.reactive.messaging.nats.jetstream.client.connection.Native
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.Serializer;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.tracing.TracerFactory;
 import io.vertx.mutiny.core.Vertx;
-import lombok.RequiredArgsConstructor;
 
-@RequiredArgsConstructor
 public class VertxClientFactory extends AbstractClientFactory {
     private final Vertx vertx;
     private final TracerFactory tracerFactory;
+    private final PayloadTypes payloadTypes;
+
+    /**
+     * Creates a factory of clients that honour the payload type header of received messages only for JDK value and
+     * collection types.
+     */
+    public VertxClientFactory(@NonNull Vertx vertx, @NonNull TracerFactory tracerFactory) {
+        this(vertx, tracerFactory, List.of());
+    }
+
+    /**
+     * Creates a factory of clients that honour the payload type header of received messages for JDK value and
+     * collection types and for the given class names and package wildcards ({@code com.acme.*}).
+     */
+    public VertxClientFactory(@NonNull Vertx vertx, @NonNull TracerFactory tracerFactory,
+            @NonNull Collection<String> allowedPayloadTypes) {
+        this.vertx = vertx;
+        this.tracerFactory = tracerFactory;
+        this.payloadTypes = PayloadTypes.of(allowedPayloadTypes);
+    }
 
     @Override
     @NonNull
@@ -26,7 +47,8 @@ public class VertxClientFactory extends AbstractClientFactory {
                 threadPool,
                 connectionExecutor,
                 tracerFactory,
-                serializer);
+                serializer,
+                payloadTypes);
     }
 
 }

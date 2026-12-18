@@ -1,5 +1,8 @@
 package io.quarkiverse.reactive.messaging.nats.jetstream.client.deployment;
 
+import java.util.List;
+import java.util.Optional;
+
 import io.quarkus.runtime.annotations.ConfigPhase;
 import io.quarkus.runtime.annotations.ConfigRoot;
 import io.smallrye.config.ConfigMapping;
@@ -27,6 +30,17 @@ public interface ClientBuildTimeConfiguration {
      */
     @WithDefault("io.quarkiverse.reactive.messaging.nats.jetstream.client.message.JacksonSerializer")
     String serializer();
+
+    /**
+     * Payload types, besides the JDK value and collection types and the classes under the application's packages,
+     * that a received message may name in its {@code message.type} header. The header is only used when no payload
+     * type is given for the receive (such as the {@code payload-type} of an incoming channel); a message naming any
+     * other type is terminated. Each entry is a fully-qualified class name, or a package name followed by {@code .*}
+     * to allow that package and its subpackages.
+     *
+     * @return the allowed payload class names and package wildcards
+     */
+    Optional<List<String>> allowedPayloadTypes();
 
     /**
      * Dev Services configuration.
