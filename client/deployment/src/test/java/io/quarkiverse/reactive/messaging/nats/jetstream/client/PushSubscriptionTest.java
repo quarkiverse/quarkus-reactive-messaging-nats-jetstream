@@ -76,6 +76,31 @@ public class PushSubscriptionTest {
     }
 
     @Test
+    void pushSubscriptionsAreBoundOnTheClientThreadPoolWithoutAThreadOfTheirOwn() throws InterruptedException {
+        final var before = consumerWorkerThreads();
+        final var subscriptions = new java.util.ArrayList<io.smallrye.mutiny.subscription.Cancellable>();
+        try {
+            for (int i = 0; i < 3; i++) {
+                final var consumer = "push-thread-" + UUID.randomUUID();
+                client.consumerManagement("client-test")
+                        .addIfAbsent(new PushConsumerConfiguration(consumer, "client-test.push", "_push." + consumer))
+                        .await().atMost(TIMEOUT);
+                final var received = new CountDownLatch(1);
+                subscriptions.add(client.<String> subscribe("client-test", consumer).subscribe().with(message -> {
+                    received.countDown();
+                    message.ack();
+                }));
+                client.publish(Message.of("thread-" + i), "client-test", "client-test.push").await().atMost(TIMEOUT);
+                assertThat(received.await(TIMEOUT.toSeconds(), TimeUnit.SECONDS)).isTrue();
+            }
+
+            assertThat(consumerWorkerThreads()).isEqualTo(before);
+        } finally {
+            subscriptions.forEach(io.smallrye.mutiny.subscription.Cancellable::cancel);
+        }
+    }
+
+    @Test
     void missedHeartbeatsDoNotFailAPushSubscription() throws InterruptedException {
         final var failure = subscribeAndRemoveConsumer(false);
 
@@ -119,6 +144,12 @@ public class PushSubscriptionTest {
 
         client.consumerManagement("client-test").delete(consumer).await().atMost(TIMEOUT);
         return failure;
+    }
+
+    private static long consumerWorkerThreads() {
+        return Thread.getAllStackTraces().keySet().stream()
+                .filter(thread -> thread.getName().startsWith("consumer-worker-"))
+                .count();
     }
 
     private static long runningDispatchers() {

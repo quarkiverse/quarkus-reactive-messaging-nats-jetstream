@@ -201,9 +201,9 @@ class ConsumerImpl implements Consumer {
             @NonNull final Deserializer<T> deserializer,
             final boolean failOnMissedHeartbeats,
             @NonNull final ReceiveFailureHandler onFailure) {
-        // the worker thread is created per subscription, so the result can be retried and subscribed to again
+        // the consumer is looked up and the subscription bound on the client's thread pool; messages are then pushed
+        // by the connection's dispatcher, so no thread is kept for the subscription
         return Multi.createFrom().deferred(() -> {
-            final var executorService = Executors.newSingleThreadExecutor(ConsumerWorkerThread::new);
             final var consumerManagement = new ConsumerManagementImpl(stream, connection, context);
             // the lookup does not hop to the client's context, so binding the subscription stays off the event loop
             final var consumerInfo = consumerManagement.consumerInfo(consumer)
@@ -216,9 +216,8 @@ class ConsumerImpl implements Consumer {
                             ConsumerConfiguration.of(tuple.getItem2().getConsumerConfiguration()),
                             failOnMissedHeartbeats));
             return receive(messages, processTracer, deserializer, onFailure)
-                    .runSubscriptionOn(executorService)
-                    .emitOn(this::runOnContext)
-                    .onTermination().invoke(executorService::shutdown);
+                    .runSubscriptionOn(threadPool())
+                    .emitOn(this::runOnContext);
         });
     }
 
