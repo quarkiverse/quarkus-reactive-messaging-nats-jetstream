@@ -33,6 +33,7 @@ public class MessageSubscriberProcessor<T> implements MessageProcessor {
 
     private volatile boolean stopped;
     private volatile boolean verified;
+    private volatile boolean publishFailed;
 
     public MessageSubscriberProcessor(@NonNull final PublisherChannelConfiguration channelConfiguration,
             @NonNull Client client) {
@@ -42,6 +43,7 @@ public class MessageSubscriberProcessor<T> implements MessageProcessor {
         this.verification = new AtomicReference<>();
         this.stopped = false;
         this.verified = false;
+        this.publishFailed = false;
     }
 
     public Flow.Subscriber<Message<T>> subscriber() {
@@ -55,7 +57,7 @@ public class MessageSubscriberProcessor<T> implements MessageProcessor {
         // with a bounded buffer) from overflowing while the messages wait for their turn to be published. The prefetch
         // is bounded: more messages are requested only as queued ones are taken, so upstream stays backpressured. The
         // queue is drained on the thread that delivers or requests, without switching threads
-        final var messages = subscription.onSubscription().invoke(this::verify)
+        final var messages = subscription.onSubscription().invoke(() -> verify())
                 .emitOn(Runnable::run, PREFETCH)
                 .onItem();
         final var maxInflight = channelConfiguration.maxInflight();
@@ -75,6 +77,7 @@ public class MessageSubscriberProcessor<T> implements MessageProcessor {
         }
         return publish(message)
                 .onItem().invoke(() -> {
+                    publishFailed = false;
                     // Until the stream and subject are verified, a successful publish must not report the channel ready
                     if (verified) {
                         health.set(new Health(true,
@@ -84,12 +87,12 @@ public class MessageSubscriberProcessor<T> implements MessageProcessor {
                 .onFailure().invoke(throwable -> {
                     // The client has already logged the failure and nacked the message
                     log.debugf(throwable, "Failed to publish message on channel: %s", channelConfiguration.name());
+                    publishFailed = true;
                     health.set(new Health(false,
                             "Subscriber processor error for channel: " + channelConfiguration.name()
                                     + " with message: " + throwable.getMessage()));
-                    // Without traffic no further publish would restore the health, so verify the channel again
                     if (!stopped) {
-                        verify();
+                        recover();
                     }
                 })
                 .onFailure().recoverWithNull();
@@ -121,11 +124,39 @@ public class MessageSubscriberProcessor<T> implements MessageProcessor {
     }
 
     /**
-     * Reports the processor ready once the stream and subject of the channel are verified, retrying until they are.
-     * This only drives the health status, so messages are published (and fail) exactly as without it. Replaces any
-     * verification still in progress.
+     * Reports the processor ready once the stream and subject of the channel are verified, retrying until they are,
+     * unless a publish failed in the meantime. This only drives the health status, so messages are published (and fail)
+     * exactly as without it. Replaces any verification still in progress.
      */
     private void verify() {
+        verify(false);
+    }
+
+    /**
+     * After a failed publish, the processor stays not ready until a publish succeeds again. Without traffic no publish
+     * would restore it, so the stream and subject are verified once: when they are missing, the failure is explained by
+     * them, and the processor is reported ready again as soon as they are back. When they exist, the failure had
+     * another cause (for example a full stream that discards new messages), which only a successful publish shows is
+     * gone. Replaces any verification still in progress.
+     */
+    private void recover() {
+        final var cancellable = verifyStreamAndSubject()
+                .subscribe().with(
+                        stream -> log.debugf("Channel %s stays not ready until a publish succeeds",
+                                channelConfiguration.name()),
+                        failure -> {
+                            if (!stopped) {
+                                verify(true);
+                            }
+                        });
+        replaceVerification(cancellable);
+    }
+
+    /**
+     * @param recovering whether the stream or subject was found missing after a failed publish, so finding them again
+     *        reports the processor ready even though the last publish failed
+     */
+    private void verify(boolean recovering) {
         final var cancellable = verifyStreamAndSubject()
                 .onFailure().invoke(failure -> health.set(new Health(false,
                         "Subscriber processor not ready for channel: " + channelConfiguration.name() + " with message: "
@@ -134,10 +165,17 @@ public class MessageSubscriberProcessor<T> implements MessageProcessor {
                 .subscribe().with(
                         stream -> {
                             verified = true;
-                            health.set(new Health(true,
-                                    "Subscriber processor ready for channel: " + channelConfiguration.name()));
+                            if (recovering || !publishFailed) {
+                                publishFailed = false;
+                                health.set(new Health(true,
+                                        "Subscriber processor ready for channel: " + channelConfiguration.name()));
+                            }
                         },
                         failure -> log.debugf(failure, "Stopped verifying channel: %s", channelConfiguration.name()));
+        replaceVerification(cancellable);
+    }
+
+    private void replaceVerification(Cancellable cancellable) {
         final var previous = verification.getAndSet(cancellable);
         if (previous != null) {
             previous.cancel();
