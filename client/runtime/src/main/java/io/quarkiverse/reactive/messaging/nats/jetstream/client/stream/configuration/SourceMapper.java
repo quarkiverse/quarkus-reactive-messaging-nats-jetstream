@@ -2,14 +2,23 @@ package io.quarkiverse.reactive.messaging.nats.jetstream.client.stream.configura
 
 import org.mapstruct.Mapper;
 import org.mapstruct.Mapping;
+import org.mapstruct.NullValueMappingStrategy;
 
-@Mapper(uses = { ExternalMapper.class, ConsumerSourceMapper.class, SubjectTransformMapper.class, OptionalMapper.class })
-interface SourceMapper {
+@Mapper(uses = { ExternalMapper.class, ConsumerSourceMapper.class, SubjectTransformMapper.class,
+        OptionalMapper.class }, nullValueIterableMappingStrategy = NullValueMappingStrategy.RETURN_DEFAULT)
+public interface SourceMapper {
 
     @Mapping(target = "startSequence", source = "startSeq")
     SourceImpl map(io.nats.client.api.Source source);
 
-    io.nats.client.api.Source map(Source source);
+    default io.nats.client.api.Source map(Source source) {
+        if (source == null) {
+            return null;
+        }
+        return SourceBaseBuilders.fill(io.nats.client.api.Source.builder(), source.name(), source.startSequence(),
+                source.startTime(), source.filterSubject(), source.external(), source.subjectTransforms(),
+                source.consumerSource()).build();
+    }
 
     @Mapping(target = "sourceName", expression = "java(source.sourceName())")
     @Mapping(target = "name", expression = "java(source.name())")

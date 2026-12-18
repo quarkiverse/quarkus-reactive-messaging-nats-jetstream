@@ -1,6 +1,7 @@
 package io.quarkiverse.reactive.messaging.nats.jetstream.client;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -25,19 +26,23 @@ import lombok.extern.jbosslog.JBossLog;
 
 @JBossLog
 class ConsumerImpl implements Consumer {
+    private static final String BYTE_ARRAY_TYPE = byte[].class.getName();
     private final NativeConnection connection;
     private final Context context;
     private final Serializer serializer;
+    private final PayloadTypes payloadTypes;
     private final Tracer receiveTracer;
     private final Tracer processTracer;
 
     ConsumerImpl(@NonNull final NativeConnection connection,
             @NonNull final Context context,
             @NonNull final Serializer serializer,
+            @NonNull final PayloadTypes payloadTypes,
             @NonNull final TracerFactory tracerFactory) {
         this.connection = connection;
         this.context = context;
         this.serializer = serializer;
+        this.payloadTypes = payloadTypes;
         this.receiveTracer = tracerFactory.create(Operation.RECEIVE);
         this.processTracer = tracerFactory.create(Operation.PROCESS);
     }
@@ -146,10 +151,12 @@ class ConsumerImpl implements Consumer {
             @NonNull final Deserializer<T> deserializer) {
         final var executorService = Executors.newSingleThreadExecutor(ConsumerWorkerThread::new);
         final var consumerManagement = new ConsumerManagementImpl(stream, connection, context);
-        final var messages = Uni.combine().all().unis(jetStream(), consumerManagement.consumer(consumer))
+        // the lookup does not hop to the client's context, so binding the subscription stays off the event loop
+        final var messages = Uni.combine().all().unis(jetStream(), consumerManagement.consumerInfo(consumer))
                 .asTuple()
                 .onItem()
-                .transformToMulti(tuple -> subscribe(stream, consumer, tuple.getItem1(), tuple.getItem2().configuration()));
+                .transformToMulti(tuple -> subscribe(stream, consumer, tuple.getItem1(),
+                        ConsumerConfiguration.of(tuple.getItem2().getConsumerConfiguration())));
         return receive(messages, processTracer, deserializer)
                 .runSubscriptionOn(executorService)
                 .emitOn(this::runOnContext)
@@ -159,7 +166,8 @@ class ConsumerImpl implements Consumer {
     /**
      * The receive pipeline shared by {@code next}, {@code fetch} and both {@code subscribe} variants: traces each
      * received message in order, deserializes its payload with the given strategy, and reports failures as
-     * {@link SubscriptionException}. Threading is left to the caller.
+     * {@link SubscriptionException}. A message that cannot be deserialized is terminated and skipped, so it neither
+     * fails the stream nor holds up the messages after it. Threading is left to the caller.
      */
     private <T> @NonNull Multi<Message<T>> receive(@NonNull final Multi<Message<byte[]>> messages,
             @NonNull final Tracer tracer,
@@ -167,8 +175,50 @@ class ConsumerImpl implements Consumer {
         return messages
                 .onItem().transformToUni(message -> tracer.withTrace(context.withProcessingContext(message)))
                 .concatenate()
-                .onItem().transform(Unchecked.function(deserializer::deserialize))
+                .onItem().transformToUniAndConcatenate(message -> deserialize(message, deserializer))
                 .onFailure().transform(SubscriptionException::new);
+    }
+
+    /**
+     * Deserializes the message, or terminates it when that fails. Emits null for a terminated message, which drops it
+     * from the receive stream.
+     */
+    private <T> @NonNull Uni<Message<T>> deserialize(@NonNull final Message<byte[]> message,
+            @NonNull final Deserializer<T> deserializer) {
+        try {
+            return Uni.createFrom().item(deserializer.deserialize(message));
+        } catch (Exception failure) {
+            return terminate(message, failure);
+        }
+    }
+
+    /**
+     * Terminates a message that cannot be deserialized, so that it is not redelivered. The nack ends its processing
+     * span with the failure. The receive stream does not wait for the termination, so the messages after it are not
+     * held up, and their deserialization stays on the receiving thread.
+     */
+    private <T> @NonNull Uni<Message<T>> terminate(@NonNull final Message<byte[]> message,
+            @NonNull final Exception failure) {
+        final var description = describe(message);
+        log.warnf(failure, "Terminating %s, it could not be deserialized: %s", description, failure.getMessage());
+        try {
+            message.nack(failure, Metadata.of(NotAcknowledgeMetadata.terminate()))
+                    .whenComplete((ignored, termFailure) -> {
+                        if (termFailure != null) {
+                            log.warnf(termFailure, "Failed to terminate %s: %s", description, termFailure.getMessage());
+                        }
+                    });
+        } catch (RuntimeException termFailure) {
+            log.warnf(termFailure, "Failed to terminate %s: %s", description, termFailure.getMessage());
+        }
+        return Uni.createFrom().nullItem();
+    }
+
+    private static @NonNull String describe(@NonNull final Message<byte[]> message) {
+        return message.getMetadata(MessageMetadata.class)
+                .map(metadata -> String.format("message %d of stream %s (consumer %s)", metadata.streamSequence(),
+                        metadata.stream(), metadata.consumer()))
+                .orElse("message");
     }
 
     private @NonNull Uni<NativeConsumerContext> consumerContext(@NonNull final String stream, @NonNull final String consumer) {
@@ -284,38 +334,54 @@ class ConsumerImpl implements Consumer {
 
     /**
      * Deserializes the payload into the class named by the message's payload type header, or leaves it as a byte array
-     * when the header is absent.
+     * when the header is absent or names a byte array. The header is honoured only for {@link PayloadTypes allowed}
+     * classes; any other type fails the message. An empty payload is read as null.
      */
     @SuppressWarnings("unchecked")
     private <T> @NonNull Deserializer<T> byPayloadTypeHeader() {
-        return message -> payloadType(message)
-                .map(payloadType -> (Class<T>) payloadType)
-                .map(payloadType -> deserialize(message, payloadType))
-                .orElseGet(() -> (Message<T>) message);
+        return message -> {
+            if (isEmpty(message.getPayload())) {
+                return message.withPayload(null);
+            }
+            final var payloadTypeName = payloadTypeName(message);
+            if (payloadTypeName.isEmpty() || BYTE_ARRAY_TYPE.equals(payloadTypeName.get())) {
+                return (Message<T>) message;
+            }
+            final Class<T> payloadType = payloadTypes.<T> resolve(payloadTypeName.get())
+                    .orElseThrow(() -> new IllegalArgumentException(String.format(
+                            "Payload type '%s' of the message type header is not allowed or cannot be loaded; configure "
+                                    + "the payload type of the receive or allow the type with "
+                                    + "quarkus.messaging.nats.allowed-payload-types",
+                            payloadTypeName.get())));
+            return deserialize(message, payloadType);
+        };
     }
 
     /**
-     * Deserializes the payload into the given class.
+     * Deserializes the payload into the given class, ignoring the payload type header. An empty payload is read as
+     * null.
      */
     private <T> @NonNull Deserializer<T> byClass(@NonNull final Class<T> payloadType) {
         return message -> deserialize(message, payloadType);
     }
 
     private <T> @NonNull Message<T> deserialize(@NonNull final Message<byte[]> message, @NonNull Class<T> payloadType) {
-        return Message.of(deserialize(message.getPayload(), payloadType), message.getMetadata(), message.getAckWithMetadata(),
-                message.getNackWithMetadata());
+        return message.withPayload(deserialize(message.getPayload(), payloadType));
     }
 
     private <T> @Nullable T deserialize(byte @Nullable [] payload, @NonNull Class<T> payloadType) {
-        return payload != null ? serializer.readValue(payload, payloadType) : null;
+        return isEmpty(payload) ? null : serializer.readValue(payload, payloadType);
     }
 
-    private <T> @NonNull Optional<Class<T>> payloadType(final @NonNull Message<byte[]> message) {
-        return message.getMetadata(MessageHeaders.class).flatMap(this::payloadType);
+    private static boolean isEmpty(byte @Nullable [] payload) {
+        return payload == null || payload.length == 0;
     }
 
-    private <T> @NonNull Optional<Class<T>> payloadType(@NonNull final Headers headers) {
-        return headers.payloadType();
+    private static @NonNull Optional<String> payloadTypeName(final @NonNull Message<byte[]> message) {
+        return message.getMetadata(MessageHeaders.class)
+                .map(headers -> headers.get(Headers.MESSAGE_TYPE_HEADER))
+                .filter(values -> !values.isEmpty())
+                .map(List::getFirst);
     }
 
     @SuppressWarnings("resource")

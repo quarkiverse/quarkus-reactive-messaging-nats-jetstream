@@ -50,9 +50,11 @@ record MessageImpl<T>(@Nullable T getPayload,
         final BiFunction<Throwable, Metadata, CompletionStage<Void>> nack = (throwable, m) -> context.runOnContext(m)
                 .apply(() -> {
                     try {
-                        final var withDelay = m.get(NotAcknowledgeMetadata.class)
-                                .flatMap(NotAcknowledgeMetadata::withDelay);
-                        if (withDelay.isPresent()) {
+                        final var notAcknowledge = m.get(NotAcknowledgeMetadata.class);
+                        final var withDelay = notAcknowledge.flatMap(NotAcknowledgeMetadata::withDelay);
+                        if (notAcknowledge.map(NotAcknowledgeMetadata::terminates).orElse(false)) {
+                            message.term();
+                        } else if (withDelay.isPresent()) {
                             message.nakWithDelay(withDelay.get());
                         } else {
                             message.nak();

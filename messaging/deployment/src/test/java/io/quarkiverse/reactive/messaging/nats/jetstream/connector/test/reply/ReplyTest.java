@@ -5,7 +5,9 @@ import static org.awaitility.Awaitility.await;
 import static org.hamcrest.Matchers.equalTo;
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 import org.jboss.shrinkwrap.api.ShrinkWrap;
@@ -26,14 +28,16 @@ class ReplyTest {
     static final QuarkusExtensionTest config = new QuarkusExtensionTest().setArchiveProducer(
             () -> ShrinkWrap.create(JavaArchive.class)
                     .addClasses(Readiness.class, ReplierBean.class, FailOnFailHandler.class, FixedCorrelationIdHandler.class,
-                            ReplyResource.class, StreamConfiguration.class))
+                            ReplyResource.class, StreamConfiguration.class, RetryReplierBean.class,
+                            UnreadablePayload.class))
             .withConfigurationResource("application-reply.properties");
 
     @BeforeEach
     void setup() {
         // requests-bad (subject not on stream) and requests-missing (stream absent) are deliberately never ready
         Readiness.awaitReady("requests", "requests-2", "requests-slow", "requests-fail", "requests-fh", "replies-in",
-                "replies-out");
+                "replies-out", "requests.dotted", "requests-reactive", "requests-concurrent", "requests-lazy", "requests-retry",
+                "requests-reset", "retry-in");
         defaultParser = Parser.JSON;
     }
 
@@ -169,6 +173,93 @@ class ReplyTest {
                 .body("exception", equalTo("IllegalStateException"));
 
         given().get("/rr/pending").then().statusCode(200).body("fh", equalTo(0));
+    }
+
+    @Test
+    void roundTripOnChannelNameWithDots() {
+        given().filters(new RequestLoggingFilter(), new ResponseLoggingFilter())
+                .pathParam("value", "dotted")
+                .post("/rr/dotted/{value}")
+                .then()
+                .statusCode(200)
+                .body(equalTo("echo:dotted"));
+    }
+
+    @Test
+    void firstRequestFromReactiveEndpointSucceeds() {
+        given().filters(new RequestLoggingFilter(), new ResponseLoggingFilter())
+                .pathParam("value", "reactive")
+                .post("/rr/reactive/{value}")
+                .then()
+                .statusCode(200)
+                .body(equalTo("echo:reactive"));
+    }
+
+    @Test
+    void concurrentFirstRequestsCreateOneReplyConsumer() {
+        given().filters(new RequestLoggingFilter(), new ResponseLoggingFilter())
+                .pathParam("count", 8)
+                .post("/rr/concurrent/{count}")
+                .then()
+                .statusCode(200)
+                .body("replies", equalTo(8), "consumers", equalTo(1));
+    }
+
+    @Test
+    void requestNeverSubscribedLeavesNoPendingReply() {
+        assertEquals("0", given().post("/rr/unsubscribed").then().statusCode(200).extract().asString());
+    }
+
+    @Test
+    void pendingRepliesViewIsUnmodifiable() {
+        assertEquals("false", given().get("/rr/pending-modifiable").then().statusCode(200).extract().asString());
+    }
+
+    @Test
+    void retryPublishesFreshRequestAndReceivesItsReply() {
+        given().filters(new RequestLoggingFilter(), new ResponseLoggingFilter())
+                .pathParam("value", "again")
+                .post("/rr/retry/{value}")
+                .then()
+                .statusCode(200)
+                .body(equalTo("echo:again"));
+
+        final List<String> correlationIds = given().get("/rr/retry/correlation-ids").jsonPath().getList(".");
+        assertEquals(2, correlationIds.size());
+        assertNotEquals(correlationIds.get(0), correlationIds.get(1));
+    }
+
+    @Test
+    void subscriptionFailureFailsPendingRepliesAndDeletesReplyConsumer() throws Exception {
+        final var result = new CompletableFuture<Map<String, Object>>();
+        final var thread = new Thread(() -> {
+            try {
+                final var response = given().post("/rr/reset").then().extract();
+                @SuppressWarnings("unchecked")
+                final Map<String, Object> body = response.statusCode() == 500 ? response.as(Map.class)
+                        : Map.of("status", response.statusCode(), "body", response.asString());
+                result.complete(body);
+            } catch (RuntimeException e) {
+                result.completeExceptionally(e);
+            }
+        }, "request-reset");
+        thread.start();
+
+        // The request is waiting for its reply (configured timeout 15 s) and its reply consumer exists
+        await().atMost(5, TimeUnit.SECONDS)
+                .until(() -> Integer.valueOf(1).equals(get("/rr/pending").as(Map.class).get("reset")));
+        await().atMost(5, TimeUnit.SECONDS)
+                .until(() -> "1".equals(get("/rr/reply-consumers/rr-reply-requests-reset").asString()));
+
+        // A reply that cannot be deserialized fails the reply subscription
+        given().post("/rr/reset/break").then().statusCode(200);
+
+        // The pending reply fails promptly, well before its timeout, and the reply consumer is deleted
+        final var body = result.get(5, TimeUnit.SECONDS);
+        assertEquals("SubscriptionException", body.get("exception"), body::toString);
+        await().atMost(5, TimeUnit.SECONDS)
+                .until(() -> "0".equals(get("/rr/reply-consumers/rr-reply-requests-reset").asString()));
+        given().get("/rr/pending").then().statusCode(200).body("reset", equalTo(0));
     }
 
 }

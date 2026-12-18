@@ -17,6 +17,15 @@ public interface NotAcknowledgeMetadata {
     }
 
     /**
+     * Not acknowledges a JetStream message by terminating it: the server stops redelivering it.
+     *
+     * @return metadata that makes a nack terminate the message
+     */
+    static @NonNull NotAcknowledgeMetadata terminate() {
+        return TerminateMetadata.INSTANCE;
+    }
+
+    /**
      * Not acknowledges a JetStream message has been received but indicates that the message is not completely processed and
      * should be sent again later.
      *
@@ -25,5 +34,14 @@ public interface NotAcknowledgeMetadata {
      */
     @NonNull
     Optional<Duration> withDelay();
+
+    /**
+     * Whether the nack terminates the message instead of asking for redelivery.
+     *
+     * @return {@code true} if the message is terminated
+     */
+    default boolean terminates() {
+        return false;
+    }
 
 }

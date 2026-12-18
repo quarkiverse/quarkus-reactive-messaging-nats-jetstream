@@ -4,6 +4,7 @@ import static io.quarkiverse.reactive.messaging.nats.jetstream.client.configurat
 
 import java.util.LinkedHashSet;
 import java.util.Set;
+import java.util.TreeSet;
 
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.inject.Default;
@@ -11,6 +12,7 @@ import jakarta.enterprise.inject.Default;
 import org.eclipse.microprofile.config.ConfigProvider;
 import org.jboss.jandex.AnnotationInstance;
 import org.jboss.jandex.AnnotationTarget;
+import org.jboss.jandex.ClassInfo;
 import org.jboss.jandex.ClassType;
 import org.jboss.jandex.DotName;
 
@@ -35,6 +37,7 @@ import io.quarkus.deployment.Capabilities;
 import io.quarkus.deployment.Capability;
 import io.quarkus.deployment.annotations.BuildProducer;
 import io.quarkus.deployment.annotations.BuildStep;
+import io.quarkus.deployment.builditem.ApplicationIndexBuildItem;
 import io.quarkus.deployment.builditem.CombinedIndexBuildItem;
 import io.quarkus.deployment.builditem.ExtensionSslNativeSupportBuildItem;
 import io.quarkus.deployment.builditem.FeatureBuildItem;
@@ -152,9 +155,16 @@ class NatsClientProcessor {
      * injected with a plain, unqualified {@code @Inject Client client}. The actual {@link Client} instance is
      * created by {@link ClientBeanCreator} and closed by {@link ClientBeanDestroyer} on
      * application shutdown.
+     * <p>
+     * The default datasource's bean is always registered, since its connection may be configured at runtime only.
+     * An application that only uses named datasources may leave it without servers: it is then never connected,
+     * and using it fails with a message naming the missing setting. Datasources that only appear in runtime
+     * configuration have no bean (ADR 0001).
      */
     @BuildStep
-    void createClients(BuildProducer<SyntheticBeanBuildItem> syntheticBeans) {
+    void createClients(BuildProducer<SyntheticBeanBuildItem> syntheticBeans, ApplicationIndexBuildItem applicationIndex,
+            ClientBuildTimeConfiguration configuration) {
+        final var allowedPayloadTypes = allowedPayloadTypes(applicationIndex, configuration);
         for (String datasource : datasourceNames()) {
             final var configurator = SyntheticBeanBuildItem.configure(Client.class)
                     .types(Client.class)
@@ -167,6 +177,7 @@ class NatsClientProcessor {
                     .addInjectionPoint(ClassType.create(TracerFactory.class))
                     .addInjectionPoint(ClassType.create(Vertx.class))
                     .param(ClientBeanCreator.DATASOURCE_PARAM, datasource)
+                    .param(ClientBeanCreator.ALLOWED_PAYLOAD_TYPES_PARAM, allowedPayloadTypes)
                     .creator(ClientBeanCreator.class)
                     .destroyer(ClientBeanDestroyer.class);
             if (DEFAULT_DATASOURCE.equals(datasource)) {
@@ -177,6 +188,23 @@ class NatsClientProcessor {
             }
             syntheticBeans.produce(configurator.done());
         }
+    }
+
+    /**
+     * The payload types a received message may name in its type header: every package of the application's classes
+     * (with its subpackages) and the configured {@code quarkus.messaging.nats.allowed-payload-types}.
+     */
+    private String[] allowedPayloadTypes(ApplicationIndexBuildItem applicationIndex,
+            ClientBuildTimeConfiguration configuration) {
+        final Set<String> allowed = new TreeSet<>();
+        for (ClassInfo classInfo : applicationIndex.getIndex().getKnownClasses()) {
+            final var packageName = classInfo.name().packagePrefix();
+            if (packageName != null && !packageName.isEmpty()) {
+                allowed.add(packageName + ".*");
+            }
+        }
+        configuration.allowedPayloadTypes().ifPresent(allowed::addAll);
+        return allowed.toArray(new String[0]);
     }
 
     /**

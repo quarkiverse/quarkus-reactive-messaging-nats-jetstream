@@ -59,16 +59,14 @@ public class JetStreamConnector implements InboundConnector, OutboundConnector, 
     @Override
     public Flow.Publisher<? extends Message<?>> getPublisher(Config config) {
         final var channel = config.getValue(ConnectorFactory.CHANNEL_NAME_ATTRIBUTE, String.class);
-        final var instance = CDIUtils.getInstanceById(publisherProcessors, channel);
-        final MessagePublisherProcessor<?> processor = instance.get();
+        final MessagePublisherProcessor<?> processor = processor(publisherProcessors, channel, "incoming");
         return processor.publisher();
     }
 
     @Override
     public Flow.Subscriber<? extends Message<?>> getSubscriber(Config config) {
         final var channel = config.getValue(ConnectorFactory.CHANNEL_NAME_ATTRIBUTE, String.class);
-        final var instance = CDIUtils.getInstanceById(subscriberProcessors, channel);
-        final MessageSubscriberProcessor<?> processor = instance.get();
+        final MessageSubscriberProcessor<?> processor = processor(subscriberProcessors, channel, "outgoing");
         return processor.subscriber();
     }
 
@@ -92,6 +90,23 @@ public class JetStreamConnector implements InboundConnector, OutboundConnector, 
                     liveness.message()));
         });
         return builder.build();
+    }
+
+    /**
+     * The processor bean of a channel. Processor beans are registered at build time for every channel whose
+     * {@code connector} attribute is this connector (ADR 0001), so a channel configured only at runtime has none.
+     */
+    private static <P> P processor(Instance<P> processors, String channel, String direction) {
+        final var instance = CDIUtils.getInstanceById(processors, channel);
+        if (instance.isUnsatisfied()) {
+            final var configuredChannel = channel.contains("$") ? channel.substring(0, channel.lastIndexOf('$')) : channel;
+            throw new IllegalStateException(String.format(
+                    "Unknown channel: %s. Channels are discovered at build time from the mp.messaging.%s.%s.connector=%s "
+                            + "property, so a channel configured only at runtime (for example through environment variables or "
+                            + "a config map) cannot be used. Add the property to application.properties before building the application",
+                    channel, direction, configuredChannel, CONNECTOR_NAME));
+        }
+        return instance.get();
     }
 
     private Collection<MessageProcessor> messageProcessors() {
