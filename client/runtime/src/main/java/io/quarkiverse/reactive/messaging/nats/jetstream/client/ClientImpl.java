@@ -178,17 +178,19 @@ class ClientImpl implements Client {
     }
 
     /**
-     * Closes the client, bounded by the drain timeout: work already submitted to the client's thread pool (publishes,
-     * fetches, acknowledgements) is allowed to finish and new work is rejected, then the connection is drained, so
-     * messages in flight are delivered, and closed. The connection executor stops next, once the reader and writer
-     * loops have delivered their last message, and the client's thread pool last.
+     * Closes the client, bounded by the drain timeout. Work already submitted to the client's thread pool (publishes,
+     * fetches, acknowledgements) is given at most half of the drain timeout to finish; the pool keeps accepting work
+     * meanwhile, and during the connection drain, so that messages in flight can still be acknowledged. Then the
+     * connection is drained with the rest of the drain timeout, so messages in flight are delivered, and closed. The
+     * connection executor stops next, once the reader and writer loops have delivered their last message, and the
+     * client's thread pool last.
      */
     @Override
     public void close() throws Exception {
         final var deadline = System.nanoTime() + drainTimeout.toNanos();
         try {
-            if (!threadPool.drain(drainTimeout)) {
-                log.warnf("In-flight work of the JetStream client did not finish within the drain timeout of %s",
+            if (!threadPool.awaitIdle(drainTimeout.dividedBy(2))) {
+                log.warnf("In-flight work of the JetStream client did not finish within half the drain timeout of %s",
                         drainTimeout);
             }
             drainConnection(Duration.ofNanos(Math.max(deadline - System.nanoTime(), 0)));

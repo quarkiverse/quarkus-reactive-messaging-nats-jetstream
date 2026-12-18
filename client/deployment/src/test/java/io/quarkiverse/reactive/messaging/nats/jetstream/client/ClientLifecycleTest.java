@@ -50,6 +50,9 @@ public class ClientLifecycleTest {
             .overrideConfigKey("quarkus.messaging.nats.streams.lifecycle.name", STREAM)
             .overrideConfigKey("quarkus.messaging.nats.streams.lifecycle.subjects", "lifecycle.>")
             .overrideConfigKey("quarkus.messaging.nats.streams.lifecycle.storage-type", "memory")
+            .overrideConfigKey("quarkus.messaging.nats.consumers.lifecycle-reader.stream", STREAM)
+            .overrideConfigKey("quarkus.messaging.nats.consumers.lifecycle-reader.filter-subject", "lifecycle.ack")
+            .overrideConfigKey("quarkus.messaging.nats.consumers.lifecycle-reader.durable", "true")
             .overrideConfigKey(
                     "quarkus.log.category.\"io.quarkiverse.reactive.messaging.nats.jetstream.client.connection\".level",
                     "DEBUG");
@@ -119,6 +122,36 @@ public class ClientLifecycleTest {
         assertThat(nacked).hasValue(0);
         assertThat(results).allSatisfy(result -> assertThat(result.join().getMetadata(AcknowledgeMetadata.class)).isPresent());
         assertThat(lastSequence() - before).isEqualTo(count);
+    }
+
+    @Test
+    void messagesTakenBeforeCloseCanBeAcknowledgedWhileClosing() throws Exception {
+        client.publish(Message.of("held"), STREAM, "lifecycle.ack").await().atMost(TIMEOUT);
+        final var closingClient = createClient();
+        final var held = closingClient.<String> fetch(STREAM, "lifecycle-reader", Duration.ofSeconds(1), 1, String.class)
+                .collect().first().await().atMost(TIMEOUT);
+        assertThat(held.getPayload()).isEqualTo("held");
+        // A fetch still waiting for messages keeps work in flight while the client closes
+        final var waiting = closingClient.<String> fetch(STREAM, "lifecycle-reader", Duration.ofSeconds(3), 1, String.class)
+                .collect().asList().subscribeAsCompletionStage();
+        Thread.sleep(200);
+
+        final var closed = CompletableFuture.runAsync(() -> {
+            try {
+                closingClient.close();
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        Thread.sleep(500);
+        assertThat(closed).isNotDone();
+
+        held.ack().toCompletableFuture().get(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+        closed.get(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+        assertThat(waiting.toCompletableFuture().get(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS)).isEmpty();
+        final var reader = client.consumerManagement(STREAM).consumer("lifecycle-reader").await().atMost(TIMEOUT);
+        assertThat(reader.acknowledgePending()).isZero();
+        assertThat(reader.ackFloor().streamSequence()).isEqualTo(reader.delivered().streamSequence());
     }
 
     @Test
