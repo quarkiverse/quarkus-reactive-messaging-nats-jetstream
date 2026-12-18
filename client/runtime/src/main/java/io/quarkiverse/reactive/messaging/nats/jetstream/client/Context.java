@@ -52,8 +52,9 @@ public interface Context {
 
     /**
      * Provides a function that runs a blocking {@link Supplier} task on the {@link #threadPool() thread pool} of the
-     * client. Implementations complete the returned stage on the context of the given metadata, as
-     * {@link #runOnContext(Metadata)} does.
+     * client. The default implementation completes the returned stage on the pool thread that ran the task (or fails it
+     * when the pool rejects the task); implementations bound to a Vert.x context, such as the client's, complete it on
+     * the context of the given metadata instead, as {@link #runOnContext(Metadata)} does.
      *
      * @param metadata the context-specific metadata that defines execution parameters; must not be null
      * @return a non-null {@link Function} that accepts a {@link Supplier<Void>} and returns a {@link CompletionStage<Void>}
