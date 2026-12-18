@@ -28,6 +28,27 @@ endif::add-copy-button-to-env-var[]
 |string
 |`+++io.quarkiverse.reactive.messaging.nats.jetstream.client.message.JacksonSerializer+++`
 
+a|icon:lock[title=Fixed at build time] [[quarkus-nats-jetstream-client_quarkus-messaging-nats-allowed-payload-types]] [.property-path]##link:#quarkus-nats-jetstream-client_quarkus-messaging-nats-allowed-payload-types[`+++quarkus.messaging.nats.allowed-payload-types+++`]##
+ifdef::add-copy-button-to-config-props[]
+config_property_copy_button:+++quarkus.messaging.nats.allowed-payload-types+++[]
+endif::add-copy-button-to-config-props[]
+
+
+[.description]
+--
+Payload types, besides the JDK value and collection types and the classes under the application's packages, that a received message may name in its `message.type` header. The header is only used when no payload type is given for the receive (such as the `payload-type` of an incoming channel); a message naming any other type is terminated. Each entry is a fully-qualified class name, or a package name followed by `.++*++` to allow that package and its subpackages.
+
+
+ifdef::add-copy-button-to-env-var[]
+Environment variable: env_var_with_copy_button:+++QUARKUS_MESSAGING_NATS_ALLOWED_PAYLOAD_TYPES+++[]
+endif::add-copy-button-to-env-var[]
+ifndef::add-copy-button-to-env-var[]
+Environment variable: `+++QUARKUS_MESSAGING_NATS_ALLOWED_PAYLOAD_TYPES+++`
+endif::add-copy-button-to-env-var[]
+--
+|list of string
+|
+
 a|icon:lock[title=Fixed at build time] [[quarkus-nats-jetstream-client_quarkus-messaging-nats-devservices-enabled]] [.property-path]##link:#quarkus-nats-jetstream-client_quarkus-messaging-nats-devservices-enabled[`+++quarkus.messaging.nats.devservices.enabled+++`]##
 ifdef::add-copy-button-to-config-props[]
 config_property_copy_button:+++quarkus.messaging.nats.devservices.enabled+++[]
@@ -233,7 +254,7 @@ endif::add-copy-button-to-config-props[]
 
 [.description]
 --
-A list of URI's nats://++{++host++}++:++{++port++}++ to use for establishing the initial connection to the NATS cluster.
+A list of URI's nats://++{++host++}++:++{++port++}++ to use for establishing the initial connection to the NATS cluster. A datasource without servers has no connection: the default datasource may be left unconfigured when an application only uses named datasources.
 
 
 ifdef::add-copy-button-to-env-var[]
@@ -244,7 +265,7 @@ Environment variable: `+++QUARKUS_MESSAGING_NATS_CONNECTION_SERVERS+++`
 endif::add-copy-button-to-env-var[]
 --
 |list of string
-|required icon:exclamation-circle[title=Configuration property is required]
+|
 
 a| [[quarkus-nats-jetstream-client_quarkus-messaging-nats-connection-username]] [.property-path]##link:#quarkus-nats-jetstream-client_quarkus-messaging-nats-connection-username[`+++quarkus.messaging.nats.connection.username+++`]##
 ifdef::add-copy-button-to-config-props[]
@@ -611,7 +632,7 @@ endif::add-copy-button-to-config-props[]
 
 [.description]
 --
-Retrieves the name as a non-null string.
+The name of the stream. In configuration, it defaults to the configuration key of the stream.
 
 
 ifdef::add-copy-button-to-env-var[]
@@ -884,7 +905,7 @@ endif::add-copy-button-to-config-props[]
 
 [.description]
 --
-Gets whether acknowledgements are required in this stream configuration.
+Whether the server does not acknowledge messages published to this stream.
 
 
 ifdef::add-copy-button-to-env-var[]
@@ -895,7 +916,7 @@ Environment variable: `+++QUARKUS_MESSAGING_NATS_STREAMS__STREAMS__NO_ACK+++`
 endif::add-copy-button-to-env-var[]
 --
 |boolean
-|`+++true+++`
+|`+++false+++`
 
 a| [[quarkus-nats-jetstream-client_quarkus-messaging-nats-streams-streams-template-owner]] [.property-path]##link:#quarkus-nats-jetstream-client_quarkus-messaging-nats-streams-streams-template-owner[`+++quarkus.messaging.nats.streams."streams".template-owner+++`]##
 ifdef::add-copy-button-to-config-props[]
@@ -947,7 +968,7 @@ endif::add-copy-button-to-config-props[]
 
 [.description]
 --
-Gets the subjects for this stream configuration.
+The subjects of the stream. A mirror stream has no subjects, so they are optional.
 
 
 ifdef::add-copy-button-to-env-var[]
@@ -958,7 +979,7 @@ Environment variable: `+++QUARKUS_MESSAGING_NATS_STREAMS__STREAMS__SUBJECTS+++`
 endif::add-copy-button-to-env-var[]
 --
 |list of string
-|required icon:exclamation-circle[title=Configuration property is required]
+|
 
 a| [[quarkus-nats-jetstream-client_quarkus-messaging-nats-streams-streams-placement-cluster]] [.property-path]##link:#quarkus-nats-jetstream-client_quarkus-messaging-nats-streams-streams-placement-cluster[`+++quarkus.messaging.nats.streams."streams".placement.cluster+++`]##
 ifdef::add-copy-button-to-config-props[]
@@ -1126,7 +1147,7 @@ Environment variable: `+++QUARKUS_MESSAGING_NATS_STREAMS__STREAMS__CONSUMER_LIMI
 endif::add-copy-button-to-env-var[]
 --
 |long
-|`+++0l+++`
+|`+++-1+++`
 
 a| [[quarkus-nats-jetstream-client_quarkus-messaging-nats-streams-streams-consumer-limits-inactive-threshold]] [.property-path]##link:#quarkus-nats-jetstream-client_quarkus-messaging-nats-streams-streams-consumer-limits-inactive-threshold[`+++quarkus.messaging.nats.streams."streams".consumer-limits.inactive-threshold+++`]##
 ifdef::add-copy-button-to-config-props[]
@@ -1210,7 +1231,7 @@ Environment variable: `+++QUARKUS_MESSAGING_NATS_STREAMS__STREAMS__MIRROR_START_
 endif::add-copy-button-to-env-var[]
 --
 |long
-|`+++0l+++`
+|`+++0+++`
 
 a| [[quarkus-nats-jetstream-client_quarkus-messaging-nats-streams-streams-mirror-start-time]] [.property-path]##link:#quarkus-nats-jetstream-client_quarkus-messaging-nats-streams-streams-mirror-start-time[`+++quarkus.messaging.nats.streams."streams".mirror.start-time+++`]##
 ifdef::add-copy-button-to-config-props[]
@@ -1441,7 +1462,7 @@ Environment variable: `+++QUARKUS_MESSAGING_NATS_STREAMS__STREAMS__SOURCES_I__ST
 endif::add-copy-button-to-env-var[]
 --
 |long
-|`+++0l+++`
+|`+++0+++`
 
 a| [[quarkus-nats-jetstream-client_quarkus-messaging-nats-streams-streams-sources-i-start-time]] [.property-path]##link:#quarkus-nats-jetstream-client_quarkus-messaging-nats-streams-streams-sources-i-start-time[`+++quarkus.messaging.nats.streams."streams".sources[i].start-time+++`]##
 ifdef::add-copy-button-to-config-props[]
@@ -1610,27 +1631,6 @@ endif::add-copy-button-to-env-var[]
 --
 |string
 |required icon:exclamation-circle[title=Configuration property is required]
-
-a| [[quarkus-nats-jetstream-client_quarkus-messaging-nats-streams-streams-sealed]] [.property-path]##link:#quarkus-nats-jetstream-client_quarkus-messaging-nats-streams-streams-sealed[`+++quarkus.messaging.nats.streams."streams".sealed+++`]##
-ifdef::add-copy-button-to-config-props[]
-config_property_copy_button:+++quarkus.messaging.nats.streams."streams".sealed+++[]
-endif::add-copy-button-to-config-props[]
-
-
-[.description]
---
-Get the flag indicating if the stream is sealed.
-
-
-ifdef::add-copy-button-to-env-var[]
-Environment variable: env_var_with_copy_button:+++QUARKUS_MESSAGING_NATS_STREAMS__STREAMS__SEALED+++[]
-endif::add-copy-button-to-env-var[]
-ifndef::add-copy-button-to-env-var[]
-Environment variable: `+++QUARKUS_MESSAGING_NATS_STREAMS__STREAMS__SEALED+++`
-endif::add-copy-button-to-env-var[]
---
-|boolean
-|`+++false+++`
 
 a| [[quarkus-nats-jetstream-client_quarkus-messaging-nats-streams-streams-allow-rollup]] [.property-path]##link:#quarkus-nats-jetstream-client_quarkus-messaging-nats-streams-streams-allow-rollup[`+++quarkus.messaging.nats.streams."streams".allow-rollup+++`]##
 ifdef::add-copy-button-to-config-props[]
@@ -1955,7 +1955,7 @@ endif::add-copy-button-to-config-props[]
 
 [.description]
 --
-Retrieves the name of the consumer.
+Retrieves the name of the consumer. In configuration, it defaults to the configuration key of the consumer.
 
 
 ifdef::add-copy-button-to-env-var[]
@@ -2953,7 +2953,7 @@ Environment variable: `+++QUARKUS_MESSAGING_NATS_KEY_VALUES__KEY_VALUES__MIRROR_
 endif::add-copy-button-to-env-var[]
 --
 |long
-|`+++0l+++`
+|`+++0+++`
 
 a| [[quarkus-nats-jetstream-client_quarkus-messaging-nats-key-values-key-values-mirror-start-time]] [.property-path]##link:#quarkus-nats-jetstream-client_quarkus-messaging-nats-key-values-key-values-mirror-start-time[`+++quarkus.messaging.nats.key-values."key-values".mirror.start-time+++`]##
 ifdef::add-copy-button-to-config-props[]
@@ -3184,7 +3184,7 @@ Environment variable: `+++QUARKUS_MESSAGING_NATS_KEY_VALUES__KEY_VALUES__SOURCES
 endif::add-copy-button-to-env-var[]
 --
 |long
-|`+++0l+++`
+|`+++0+++`
 
 a| [[quarkus-nats-jetstream-client_quarkus-messaging-nats-key-values-key-values-sources-i-start-time]] [.property-path]##link:#quarkus-nats-jetstream-client_quarkus-messaging-nats-key-values-key-values-sources-i-start-time[`+++quarkus.messaging.nats.key-values."key-values".sources[i].start-time+++`]##
 ifdef::add-copy-button-to-config-props[]
@@ -3593,7 +3593,7 @@ endif::add-copy-button-to-config-props[]
 
 [.description]
 --
-A list of URI's nats://++{++host++}++:++{++port++}++ to use for establishing the initial connection to the NATS cluster.
+A list of URI's nats://++{++host++}++:++{++port++}++ to use for establishing the initial connection to the NATS cluster. A datasource without servers has no connection: the default datasource may be left unconfigured when an application only uses named datasources.
 
 
 ifdef::add-copy-button-to-env-var[]
@@ -3604,7 +3604,7 @@ Environment variable: `+++QUARKUS_MESSAGING_NATS_DATA_SOURCES__NAMED_DATASOURCE_
 endif::add-copy-button-to-env-var[]
 --
 |list of string
-|required icon:exclamation-circle[title=Configuration property is required]
+|
 
 a| [[quarkus-nats-jetstream-client_quarkus-messaging-nats-data-sources-named-datasource-connection-username]] [.property-path]##link:#quarkus-nats-jetstream-client_quarkus-messaging-nats-data-sources-named-datasource-connection-username[`+++quarkus.messaging.nats.data-sources."named-datasource".connection.username+++`]##
 ifdef::add-copy-button-to-config-props[]
@@ -3950,7 +3950,7 @@ endif::add-copy-button-to-config-props[]
 
 [.description]
 --
-Retrieves the name as a non-null string.
+The name of the stream. In configuration, it defaults to the configuration key of the stream.
 
 
 ifdef::add-copy-button-to-env-var[]
@@ -4223,7 +4223,7 @@ endif::add-copy-button-to-config-props[]
 
 [.description]
 --
-Gets whether acknowledgements are required in this stream configuration.
+Whether the server does not acknowledge messages published to this stream.
 
 
 ifdef::add-copy-button-to-env-var[]
@@ -4234,7 +4234,7 @@ Environment variable: `+++QUARKUS_MESSAGING_NATS_DATA_SOURCES__NAMED_DATASOURCE_
 endif::add-copy-button-to-env-var[]
 --
 |boolean
-|`+++true+++`
+|`+++false+++`
 
 a| [[quarkus-nats-jetstream-client_quarkus-messaging-nats-data-sources-named-datasource-streams-streams-template-owner]] [.property-path]##link:#quarkus-nats-jetstream-client_quarkus-messaging-nats-data-sources-named-datasource-streams-streams-template-owner[`+++quarkus.messaging.nats.data-sources."named-datasource".streams."streams".template-owner+++`]##
 ifdef::add-copy-button-to-config-props[]
@@ -4286,7 +4286,7 @@ endif::add-copy-button-to-config-props[]
 
 [.description]
 --
-Gets the subjects for this stream configuration.
+The subjects of the stream. A mirror stream has no subjects, so they are optional.
 
 
 ifdef::add-copy-button-to-env-var[]
@@ -4297,7 +4297,7 @@ Environment variable: `+++QUARKUS_MESSAGING_NATS_DATA_SOURCES__NAMED_DATASOURCE_
 endif::add-copy-button-to-env-var[]
 --
 |list of string
-|required icon:exclamation-circle[title=Configuration property is required]
+|
 
 a| [[quarkus-nats-jetstream-client_quarkus-messaging-nats-data-sources-named-datasource-streams-streams-placement-cluster]] [.property-path]##link:#quarkus-nats-jetstream-client_quarkus-messaging-nats-data-sources-named-datasource-streams-streams-placement-cluster[`+++quarkus.messaging.nats.data-sources."named-datasource".streams."streams".placement.cluster+++`]##
 ifdef::add-copy-button-to-config-props[]
@@ -4465,7 +4465,7 @@ Environment variable: `+++QUARKUS_MESSAGING_NATS_DATA_SOURCES__NAMED_DATASOURCE_
 endif::add-copy-button-to-env-var[]
 --
 |long
-|`+++0l+++`
+|`+++-1+++`
 
 a| [[quarkus-nats-jetstream-client_quarkus-messaging-nats-data-sources-named-datasource-streams-streams-consumer-limits-inactive-threshold]] [.property-path]##link:#quarkus-nats-jetstream-client_quarkus-messaging-nats-data-sources-named-datasource-streams-streams-consumer-limits-inactive-threshold[`+++quarkus.messaging.nats.data-sources."named-datasource".streams."streams".consumer-limits.inactive-threshold+++`]##
 ifdef::add-copy-button-to-config-props[]
@@ -4549,7 +4549,7 @@ Environment variable: `+++QUARKUS_MESSAGING_NATS_DATA_SOURCES__NAMED_DATASOURCE_
 endif::add-copy-button-to-env-var[]
 --
 |long
-|`+++0l+++`
+|`+++0+++`
 
 a| [[quarkus-nats-jetstream-client_quarkus-messaging-nats-data-sources-named-datasource-streams-streams-mirror-start-time]] [.property-path]##link:#quarkus-nats-jetstream-client_quarkus-messaging-nats-data-sources-named-datasource-streams-streams-mirror-start-time[`+++quarkus.messaging.nats.data-sources."named-datasource".streams."streams".mirror.start-time+++`]##
 ifdef::add-copy-button-to-config-props[]
@@ -4780,7 +4780,7 @@ Environment variable: `+++QUARKUS_MESSAGING_NATS_DATA_SOURCES__NAMED_DATASOURCE_
 endif::add-copy-button-to-env-var[]
 --
 |long
-|`+++0l+++`
+|`+++0+++`
 
 a| [[quarkus-nats-jetstream-client_quarkus-messaging-nats-data-sources-named-datasource-streams-streams-sources-i-start-time]] [.property-path]##link:#quarkus-nats-jetstream-client_quarkus-messaging-nats-data-sources-named-datasource-streams-streams-sources-i-start-time[`+++quarkus.messaging.nats.data-sources."named-datasource".streams."streams".sources[i].start-time+++`]##
 ifdef::add-copy-button-to-config-props[]
@@ -4949,27 +4949,6 @@ endif::add-copy-button-to-env-var[]
 --
 |string
 |required icon:exclamation-circle[title=Configuration property is required]
-
-a| [[quarkus-nats-jetstream-client_quarkus-messaging-nats-data-sources-named-datasource-streams-streams-sealed]] [.property-path]##link:#quarkus-nats-jetstream-client_quarkus-messaging-nats-data-sources-named-datasource-streams-streams-sealed[`+++quarkus.messaging.nats.data-sources."named-datasource".streams."streams".sealed+++`]##
-ifdef::add-copy-button-to-config-props[]
-config_property_copy_button:+++quarkus.messaging.nats.data-sources."named-datasource".streams."streams".sealed+++[]
-endif::add-copy-button-to-config-props[]
-
-
-[.description]
---
-Get the flag indicating if the stream is sealed.
-
-
-ifdef::add-copy-button-to-env-var[]
-Environment variable: env_var_with_copy_button:+++QUARKUS_MESSAGING_NATS_DATA_SOURCES__NAMED_DATASOURCE__STREAMS__STREAMS__SEALED+++[]
-endif::add-copy-button-to-env-var[]
-ifndef::add-copy-button-to-env-var[]
-Environment variable: `+++QUARKUS_MESSAGING_NATS_DATA_SOURCES__NAMED_DATASOURCE__STREAMS__STREAMS__SEALED+++`
-endif::add-copy-button-to-env-var[]
---
-|boolean
-|`+++false+++`
 
 a| [[quarkus-nats-jetstream-client_quarkus-messaging-nats-data-sources-named-datasource-streams-streams-allow-rollup]] [.property-path]##link:#quarkus-nats-jetstream-client_quarkus-messaging-nats-data-sources-named-datasource-streams-streams-allow-rollup[`+++quarkus.messaging.nats.data-sources."named-datasource".streams."streams".allow-rollup+++`]##
 ifdef::add-copy-button-to-config-props[]
@@ -5294,7 +5273,7 @@ endif::add-copy-button-to-config-props[]
 
 [.description]
 --
-Retrieves the name of the consumer.
+Retrieves the name of the consumer. In configuration, it defaults to the configuration key of the consumer.
 
 
 ifdef::add-copy-button-to-env-var[]
@@ -6292,7 +6271,7 @@ Environment variable: `+++QUARKUS_MESSAGING_NATS_DATA_SOURCES__NAMED_DATASOURCE_
 endif::add-copy-button-to-env-var[]
 --
 |long
-|`+++0l+++`
+|`+++0+++`
 
 a| [[quarkus-nats-jetstream-client_quarkus-messaging-nats-data-sources-named-datasource-key-values-key-values-mirror-start-time]] [.property-path]##link:#quarkus-nats-jetstream-client_quarkus-messaging-nats-data-sources-named-datasource-key-values-key-values-mirror-start-time[`+++quarkus.messaging.nats.data-sources."named-datasource".key-values."key-values".mirror.start-time+++`]##
 ifdef::add-copy-button-to-config-props[]
@@ -6523,7 +6502,7 @@ Environment variable: `+++QUARKUS_MESSAGING_NATS_DATA_SOURCES__NAMED_DATASOURCE_
 endif::add-copy-button-to-env-var[]
 --
 |long
-|`+++0l+++`
+|`+++0+++`
 
 a| [[quarkus-nats-jetstream-client_quarkus-messaging-nats-data-sources-named-datasource-key-values-key-values-sources-i-start-time]] [.property-path]##link:#quarkus-nats-jetstream-client_quarkus-messaging-nats-data-sources-named-datasource-key-values-key-values-sources-i-start-time[`+++quarkus.messaging.nats.data-sources."named-datasource".key-values."key-values".sources[i].start-time+++`]##
 ifdef::add-copy-button-to-config-props[]
@@ -6923,6 +6902,52 @@ endif::add-copy-button-to-env-var[]
 --
 |Map<String,String>
 |
+
+a| [[quarkus-nats-jetstream-client_quarkus-messaging-nats-streams-streams-sealed]] [.property-path]##link:#quarkus-nats-jetstream-client_quarkus-messaging-nats-streams-streams-sealed[[.line-through]#`+++quarkus.messaging.nats.streams."streams".sealed+++`#]##
+ifdef::add-copy-button-to-config-props[]
+config_property_copy_button:+++quarkus.messaging.nats.streams."streams".sealed+++[]
+endif::add-copy-button-to-config-props[]
+
+
+[.description]
+--
+_This property is deprecated since `4.0.3`: a stream cannot be created sealed, so the setting has no effect: setting it logs a warning at startup._
+
+Get the flag indicating if the stream is sealed.
+
+
+ifdef::add-copy-button-to-env-var[]
+Environment variable: env_var_with_copy_button:+++QUARKUS_MESSAGING_NATS_STREAMS__STREAMS__SEALED+++[]
+endif::add-copy-button-to-env-var[]
+ifndef::add-copy-button-to-env-var[]
+Environment variable: `+++QUARKUS_MESSAGING_NATS_STREAMS__STREAMS__SEALED+++`
+endif::add-copy-button-to-env-var[]
+--
+|boolean
+|`+++false+++`
+
+a| [[quarkus-nats-jetstream-client_quarkus-messaging-nats-data-sources-named-datasource-streams-streams-sealed]] [.property-path]##link:#quarkus-nats-jetstream-client_quarkus-messaging-nats-data-sources-named-datasource-streams-streams-sealed[[.line-through]#`+++quarkus.messaging.nats.data-sources."named-datasource".streams."streams".sealed+++`#]##
+ifdef::add-copy-button-to-config-props[]
+config_property_copy_button:+++quarkus.messaging.nats.data-sources."named-datasource".streams."streams".sealed+++[]
+endif::add-copy-button-to-config-props[]
+
+
+[.description]
+--
+_This property is deprecated since `4.0.3`: a stream cannot be created sealed, so the setting has no effect: setting it logs a warning at startup._
+
+Get the flag indicating if the stream is sealed.
+
+
+ifdef::add-copy-button-to-env-var[]
+Environment variable: env_var_with_copy_button:+++QUARKUS_MESSAGING_NATS_DATA_SOURCES__NAMED_DATASOURCE__STREAMS__STREAMS__SEALED+++[]
+endif::add-copy-button-to-env-var[]
+ifndef::add-copy-button-to-env-var[]
+Environment variable: `+++QUARKUS_MESSAGING_NATS_DATA_SOURCES__NAMED_DATASOURCE__STREAMS__STREAMS__SEALED+++`
+endif::add-copy-button-to-env-var[]
+--
+|boolean
+|`+++false+++`
 
 |===
 
