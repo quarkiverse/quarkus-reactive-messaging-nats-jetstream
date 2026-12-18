@@ -114,9 +114,9 @@ public interface StreamConfiguration {
     Optional<Long> maxMessages();
 
     /**
-     * Gets the maximum messages for this stream configuration.
+     * Gets the maximum number of messages per subject for this stream configuration.
      *
-     * @return the maximum number of messages for this stream.
+     * @return the maximum number of messages per subject for this stream.
      */
     @NonNull
     Optional<Long> maxMessagesPerSubject();
@@ -170,8 +170,9 @@ public interface StreamConfiguration {
     Optional<String> templateOwner();
 
     /**
-     * Gets the duplicate checking window stream configuration. Duration.ZERO
-     * means duplicate checking is not enabled.
+     * Gets the duplicate checking window stream configuration. Zero, or no value, does not disable duplicate
+     * checking: the window is then left to the server, which defaults it to two minutes (or to the stream's maximum
+     * age, if that is shorter).
      *
      * @return the duration of the window.
      */
