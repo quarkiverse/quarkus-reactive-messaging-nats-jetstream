@@ -10,6 +10,7 @@ import org.jspecify.annotations.NonNull;
 import org.mapstruct.factory.Mappers;
 
 import io.smallrye.config.WithDefault;
+import io.smallrye.config.WithName;
 
 /**
  * The StreamConfiguration class specifies the configuration for creating a JetStream stream on the server.
@@ -46,7 +47,7 @@ public interface StreamConfiguration {
     }
 
     /**
-     * Retrieves the name as a non-null string.
+     * The name of the stream. In configuration, it defaults to the configuration key of the stream.
      *
      * @return A non-null string representing the name.
      */
@@ -154,11 +155,11 @@ public interface StreamConfiguration {
     int replicas();
 
     /**
-     * Gets whether acknowledgements are required in this stream configuration.
+     * Whether the server does not acknowledge messages published to this stream.
      *
-     * @return true if acknowedgments are not required.
+     * @return true if published messages are not acknowledged.
      */
-    @WithDefault("true")
+    @WithDefault("false")
     boolean noAck();
 
     /**
@@ -180,12 +181,22 @@ public interface StreamConfiguration {
     Optional<Duration> duplicateWindow();
 
     /**
-     * Gets the subjects for this stream configuration.
+     * The subjects of the stream. A mirror stream has no subjects, so they are optional.
      *
-     * @return the subject of the stream.
+     * @return the configured subjects of the stream, empty when none are configured.
      */
     @NonNull
-    Set<String> subjects();
+    @WithName("subjects")
+    Optional<Set<String>> configuredSubjects();
+
+    /**
+     * Gets the subjects for this stream configuration.
+     *
+     * @return the subjects of the stream, or an empty set when none are configured.
+     */
+    default @NonNull Set<String> subjects() {
+        return configuredSubjects().orElse(Set.of());
+    }
 
     /**
      * Get the placement directives to consider when placing replicas of this stream,
@@ -241,7 +252,9 @@ public interface StreamConfiguration {
      * Get the flag indicating if the stream is sealed.
      *
      * @return the sealed flag
+     * @deprecated a stream cannot be created sealed, so the setting has no effect: setting it logs a warning at startup.
      */
+    @Deprecated(since = "4.0.3", forRemoval = true)
     @WithDefault("false")
     boolean sealed();
 

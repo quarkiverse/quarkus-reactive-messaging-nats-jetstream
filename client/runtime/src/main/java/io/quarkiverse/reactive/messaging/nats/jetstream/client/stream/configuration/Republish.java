@@ -2,6 +2,8 @@ package io.quarkiverse.reactive.messaging.nats.jetstream.client.stream.configura
 
 import org.jspecify.annotations.NonNull;
 
+import io.smallrye.config.WithDefault;
+
 /**
  * Republish Configuration
  */
@@ -26,7 +28,8 @@ public interface Republish {
     /**
      * Get headersOnly, Whether to RePublish only headers (no body)
      *
-     * @return headersOnly
+     * @return headersOnly, false when not configured
      */
+    @WithDefault("false")
     boolean headersOnly();
 }

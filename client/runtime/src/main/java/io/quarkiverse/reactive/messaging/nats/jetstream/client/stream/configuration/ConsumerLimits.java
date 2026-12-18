@@ -3,6 +3,7 @@ package io.quarkiverse.reactive.messaging.nats.jetstream.client.stream.configura
 import java.time.Duration;
 import java.util.Optional;
 
+import io.smallrye.config.WithDefault;
 import lombok.NonNull;
 
 /**
@@ -13,8 +14,9 @@ public interface ConsumerLimits {
     /**
      * Maximum value for max_ack_pending for consumers of this stream. Acts as a default when consumers do not set this value.
      *
-     * @return maximum ack pending limit
+     * @return maximum ack pending limit, -1 (no limit) when not configured
      */
+    @WithDefault("-1")
     long maxAckPending();
 
     /**

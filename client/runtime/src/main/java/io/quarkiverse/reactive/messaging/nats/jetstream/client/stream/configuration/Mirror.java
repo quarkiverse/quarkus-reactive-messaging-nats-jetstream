@@ -6,6 +6,8 @@ import java.util.Optional;
 
 import org.jspecify.annotations.NonNull;
 
+import io.smallrye.config.WithDefault;
+
 /**
  * Mirror Information. Maintains a 1:1 mirror of another stream with name matching this property.
  * When a mirror is configured subjects and sources must be empty.
@@ -15,7 +17,7 @@ public interface Mirror {
     /**
      * Get the name of the source. Same as getName()
      *
-     * @return get the source name
+     * @return get the source name. In configuration, it defaults to {@code name}.
      */
     @NonNull
     String sourceName();
@@ -23,7 +25,7 @@ public interface Mirror {
     /**
      * Get the name of the source. Same as getSourceName()
      *
-     * @return the source name
+     * @return the source name. In configuration, it defaults to {@code source-name}.
      */
     @NonNull
     String name();
@@ -31,8 +33,9 @@ public interface Mirror {
     /**
      * Get the configured start sequence
      *
-     * @return the start sequence
+     * @return the start sequence, 0 when not configured
      */
+    @WithDefault("0")
     long startSequence();
 
     /**

@@ -282,7 +282,7 @@ Every configured datasource - default and named - gets its own `Client` CDI bean
 
 === Streams
 
-Each entry in the `quarkus.messaging.nats.streams` map is created (if absent) with `[stream-name]` as its map key; `name` must be set explicitly and is conventionally the same value as `[stream-name]`.
+Each entry in the `quarkus.messaging.nats.streams` map is created (if absent). Its `name` defaults to the map key. `subjects` is optional, since a mirror stream (configured with `mirror.name`) has none. In a mirror or source, `source-name` defaults to `name` and `start-sequence` to 0. `sealed` is deprecated: a stream cannot be created sealed, so it has no effect and setting it logs a warning.
 
 `duplicate-window` sets how long the server remembers message ids to detect duplicate publishes. Zero, or no value,
 does not disable duplicate checking: the window is then left to the server, which defaults it to two minutes (or to
@@ -290,15 +290,15 @@ the stream's `max-age`, if that is shorter).
 
 === Consumer configuration
 
-Unlike streams, consumers are configured as a single, flat map under `quarkus.messaging.nats.consumers`, each entry naming the `stream` it is bound to. Consumers are pull-based when only `pull-options` (or nothing) is set; `push-options` creates a push consumer.
+Unlike streams, consumers are configured as a single, flat map under `quarkus.messaging.nats.consumers`, each entry naming the `stream` it is bound to. The `name` of a consumer defaults to its map key. A consumer that is not `durable` may be deleted by the server when it is inactive, so a warning is logged when one is created from configuration. Consumers are pull-based when only `pull-options` (or nothing) is set; `push-options` creates a push consumer.
 
 === Key/Value Store configuration
 
-Each entry in the `quarkus.messaging.nats.key-values` map is created (if absent) with `[bucket-name]` as its map key; `bucket-name` must be set explicitly and is conventionally the same value as `[bucket-name]`.
+Each entry in the `quarkus.messaging.nats.key-values` map is created (if absent). Its `bucket-name` defaults to the map key.
 
 === Object Store configuration
 
-Each entry in the `quarkus.messaging.nats.object-stores` map is created (if absent) with `[bucket-name]` as its map key; `bucket-name` must be set explicitly and is conventionally the same value as `[bucket-name]`.
+Each entry in the `quarkus.messaging.nats.object-stores` map is created (if absent). Its `bucket-name` defaults to the map key.
 
 === Dev Services configuration
 

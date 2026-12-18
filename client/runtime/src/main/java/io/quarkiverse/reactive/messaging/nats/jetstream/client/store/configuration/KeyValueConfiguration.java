@@ -49,7 +49,7 @@ public interface KeyValueConfiguration {
     /**
      * Gets the name of the bucket associated with this configuration.
      *
-     * @return the name of the bucket, never null.
+     * @return the name of the bucket, never null. In configuration, it defaults to the configuration key of the bucket.
      */
     @NonNull
     String bucketName();
