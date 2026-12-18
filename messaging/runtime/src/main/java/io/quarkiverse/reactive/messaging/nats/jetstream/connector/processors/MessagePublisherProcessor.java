@@ -29,6 +29,7 @@ public class MessagePublisherProcessor<T> implements MessageProcessor {
     private final AtomicInteger consecutiveFailures;
     private volatile boolean stopped;
     private volatile boolean failed;
+    private volatile long subscribedAt;
 
     public MessagePublisherProcessor(@NonNull final ConsumerChannelConfiguration channelConfiguration,
             @NonNull final Client client) {
@@ -71,10 +72,14 @@ public class MessagePublisherProcessor<T> implements MessageProcessor {
         return Multi.createFrom().deferred(() -> verifyConsumer().onItem().transformToMulti(consumer -> {
             health.set(new Health(true,
                     String.format("Publish processor healthy for channel: %s", channelConfiguration.name())));
-            consecutiveFailures.set(0);
+            subscribedAt = System.nanoTime();
             return subscribe();
         }))
-                .onItem().invoke(() -> log.debugf("Received message from channel: %s", channelConfiguration.name()))
+                .onItem().invoke(() -> {
+                    // a received message shows that the subscription is healthy
+                    consecutiveFailures.set(0);
+                    log.debugf("Received message from channel: %s", channelConfiguration.name());
+                })
                 .onFailure().invoke(failure -> {
                     log.errorf(failure, "An error occurred with message: %s", failure.getMessage());
                     if (failure instanceof ChannelFailedException) {
@@ -92,11 +97,19 @@ public class MessagePublisherProcessor<T> implements MessageProcessor {
     /**
      * Retries after a backoff that doubles with every consecutive failure, starting from {@code retry-backoff} and
      * capped by {@code retry-max-backoff}. The count of consecutive failures is reset once the subscription is
-     * healthy again, so a channel resumes promptly after each transient failure however many it has had before.
+     * healthy again, so a channel resumes promptly after each transient failure however many it has had before. The
+     * subscription counts as healthy once it received a message, or when it ran for at least {@code retry-max-backoff}
+     * before failing; finding the consumer is not enough, since binding to it or fetching from it may still fail.
      */
     private Uni<Integer> retry(Throwable failure) {
         if (stopped || failure instanceof ChannelFailedException) {
             return Uni.createFrom().failure(failure);
+        }
+        final var started = subscribedAt;
+        subscribedAt = 0;
+        if (started != 0 && Duration.ofNanos(System.nanoTime() - started)
+                .compareTo(channelConfiguration.getRetryMaxBackoff()) >= 0) {
+            consecutiveFailures.set(0);
         }
         final var attempt = consecutiveFailures.getAndIncrement();
         final var backoff = backoff(attempt);
