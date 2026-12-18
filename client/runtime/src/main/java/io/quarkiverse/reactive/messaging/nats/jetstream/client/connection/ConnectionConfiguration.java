@@ -52,10 +52,10 @@ public interface ConnectionConfiguration {
     Optional<Duration> timeout();
 
     /**
-     * The maximum number of maximumReconnects to attempt to re-connect to NATS.
-     * If -1 means unlimited.
+     * The maximum number of reconnect attempts after the connection to NATS is lost.
+     * -1 means unlimited.
      *
-     * @return the maximum number of maximumReconnects
+     * @return the maximum number of reconnect attempts
      */
     @WithDefault("-1")
     int maximumReconnects();
