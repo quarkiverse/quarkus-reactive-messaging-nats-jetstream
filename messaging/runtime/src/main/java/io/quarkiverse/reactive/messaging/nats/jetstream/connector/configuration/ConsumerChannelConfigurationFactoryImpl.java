@@ -1,12 +1,15 @@
 package io.quarkiverse.reactive.messaging.nats.jetstream.connector.configuration;
 
 import java.time.Duration;
+import java.util.Locale;
+import java.util.Optional;
 
 import jakarta.enterprise.context.ApplicationScoped;
 
 import org.eclipse.microprofile.config.Config;
 import org.jspecify.annotations.NonNull;
 
+import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.AcknowledgeMode;
 import io.quarkiverse.reactive.messaging.nats.jetstream.connector.JetStreamConnectorIncomingConfiguration;
 
 @ApplicationScoped
@@ -26,7 +29,18 @@ public class ConsumerChannelConfigurationFactoryImpl implements ConsumerChannelC
                 .batchSize(channelConfig.getBatchSize())
                 .timeout(Duration.ofMillis(channelConfig.getTimeout()))
                 .payloadType(channelConfig.getPayloadType().map(this::loadClass))
+                .retryMaxBackoff(Optional.of(Duration.ofMillis(channelConfig.getRetryMaxBackoff())))
+                .ackMode(ackMode(channelConfig.getChannel(), channelConfig.getAckMode()))
                 .build();
+    }
+
+    private static AcknowledgeMode ackMode(String channel, String ackMode) {
+        try {
+            return AcknowledgeMode.valueOf(ackMode.trim().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException(String.format(
+                    "Invalid ack-mode '%s' for channel: %s, expected 'sync' or 'async'", ackMode, channel), e);
+        }
     }
 
     @SuppressWarnings("unchecked")
