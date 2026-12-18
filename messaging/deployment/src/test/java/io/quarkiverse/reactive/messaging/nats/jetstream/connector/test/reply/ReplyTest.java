@@ -27,7 +27,8 @@ class ReplyTest {
     @RegisterExtension
     static final QuarkusExtensionTest config = new QuarkusExtensionTest().setArchiveProducer(
             () -> ShrinkWrap.create(JavaArchive.class)
-                    .addClasses(Readiness.class, ReplierBean.class, FailOnFailHandler.class, FixedCorrelationIdHandler.class,
+                    .addClasses(Readiness.class, ReplierBean.class, FailReplierBean.class, FailOnFailHandler.class,
+                            FixedCorrelationIdHandler.class,
                             ReplyResource.class, StreamConfiguration.class, RetryReplierBean.class,
                             UnreadablePayload.class))
             .withConfigurationResource("application-reply.properties");

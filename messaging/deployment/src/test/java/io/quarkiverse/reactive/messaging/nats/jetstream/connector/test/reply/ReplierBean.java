@@ -28,11 +28,4 @@ public class ReplierBean {
                         Message.of("echo:" + msg.getPayload()).withMetadata(msg.getMetadata())));
     }
 
-    /** Replier for the late-coverage requestor, whose reply subject only the 'fail-replies-out' channel covers. */
-    @Incoming("fail-replies-in")
-    @Outgoing("fail-replies-out")
-    public Uni<Message<String>> replyFail(Message<String> msg) {
-        return reply(msg);
-    }
-
 }
