@@ -122,7 +122,7 @@ class ConsumerManagementImpl implements ConsumerManagement {
         return jetStreamManagement()
                 .chain(jetStreamManagement -> Uni.createFrom()
                         .item(Unchecked.supplier(() -> jetStreamManagement.getConsumerInfo(stream, consumer))))
-                .onFailure(ConfigurationDrift::isConsumerNotFound).recoverWithNull();
+                .onFailure(ApiErrors::isConsumerNotFound).recoverWithNull();
     }
 
     private void warnIfDifferent(@NonNull final ConsumerConfiguration configuration,

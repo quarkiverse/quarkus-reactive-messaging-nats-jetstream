@@ -50,7 +50,7 @@ class KeyValueManagementImpl implements KeyValueManagement {
         return keyValueManagement()
                 .chain(keyValueManagement -> Uni.createFrom()
                         .item(Unchecked.supplier(() -> keyValueManagement.getStatus(bucketName))))
-                .onFailure(ConfigurationDrift::isStreamNotFound).recoverWithNull();
+                .onFailure(ApiErrors::isStreamNotFound).recoverWithNull();
     }
 
     private static void warnIfDifferent(@NonNull final KeyValueConfiguration configuration,

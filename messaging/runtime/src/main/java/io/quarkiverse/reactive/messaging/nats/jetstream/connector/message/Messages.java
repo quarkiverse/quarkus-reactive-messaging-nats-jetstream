@@ -30,18 +30,7 @@ public final class Messages {
      */
     public static <T> @NonNull Message<T> incoming(
             io.quarkiverse.reactive.messaging.nats.jetstream.client.message.@NonNull Message<T> message) {
-        return incoming(message, AcknowledgeMode.SYNC);
-    }
-
-    /**
-     * @param message a message received by the client; must not be null
-     * @param ackMode how acknowledging the message acknowledges the received message; must not be null
-     * @return the message as a Reactive Messaging message; acknowledging it acknowledges the received message
-     */
-    public static <T> @NonNull Message<T> incoming(
-            io.quarkiverse.reactive.messaging.nats.jetstream.client.message.@NonNull Message<T> message,
-            @NonNull AcknowledgeMode ackMode) {
-        return incoming(message, ackMode, FailureStrategy.NAK, reason -> {
+        return incoming(message, AcknowledgeMode.SYNC, FailureStrategy.NAK, reason -> {
         });
     }
 

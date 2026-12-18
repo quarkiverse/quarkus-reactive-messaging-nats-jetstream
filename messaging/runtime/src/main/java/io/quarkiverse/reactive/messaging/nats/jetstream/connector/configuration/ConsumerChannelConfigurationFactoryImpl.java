@@ -25,7 +25,7 @@ public class ConsumerChannelConfigurationFactoryImpl implements ConsumerChannelC
         final var consumer = channelConfig.getConsumer()
                 .orElseThrow(() -> new IllegalArgumentException(String.format(
                         "Missing consumer for channel: %s. Set mp.messaging.incoming.%s.consumer to the name of a pull consumer on stream %s",
-                        channel, baseChannelName(channel), stream)));
+                        channel, ChannelNames.configured(channel), stream)));
         return ConsumerChannelConfigurationImpl.builder()
                 .name(channel)
                 .stream(stream)
@@ -48,15 +48,6 @@ public class ConsumerChannelConfigurationFactoryImpl implements ConsumerChannelC
             throw new IllegalArgumentException(String.format(
                     "Invalid ack-mode '%s' for channel: %s, expected 'sync' or 'async'", ackMode, channel), e);
         }
-    }
-
-    /**
-     * The configured name of a channel: a channel using the {@code concurrency} attribute is asked for as
-     * {@code channel$index}.
-     */
-    private static String baseChannelName(String channel) {
-        final int separator = channel.lastIndexOf('$');
-        return separator > 0 ? channel.substring(0, separator) : channel;
     }
 
     @SuppressWarnings("unchecked")

@@ -15,6 +15,7 @@ import org.eclipse.microprofile.reactive.messaging.Message;
 import org.eclipse.microprofile.reactive.messaging.spi.Connector;
 import org.eclipse.microprofile.reactive.messaging.spi.ConnectorFactory;
 
+import io.quarkiverse.reactive.messaging.nats.jetstream.connector.configuration.ChannelNames;
 import io.quarkiverse.reactive.messaging.nats.jetstream.connector.processors.MessageProcessor;
 import io.quarkiverse.reactive.messaging.nats.jetstream.connector.processors.MessagePublisherProcessor;
 import io.quarkiverse.reactive.messaging.nats.jetstream.connector.processors.MessageSubscriberProcessor;
@@ -103,7 +104,7 @@ public class JetStreamConnector implements InboundConnector, OutboundConnector, 
     private static <P> P processor(Instance<P> processors, String channel, String direction) {
         final var instance = CDIUtils.getInstanceById(processors, channel);
         if (instance.isUnsatisfied()) {
-            final var configuredChannel = channel.contains("$") ? channel.substring(0, channel.lastIndexOf('$')) : channel;
+            final var configuredChannel = ChannelNames.configured(channel);
             throw new IllegalStateException(String.format(
                     "Unknown channel: %s. Channels are discovered at build time from the mp.messaging.%s.%s.connector=%s "
                             + "property, so a channel configured only at runtime (for example through environment variables or "

@@ -11,7 +11,6 @@ import java.util.Optional;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
-import io.nats.client.JetStreamApiException;
 import lombok.extern.jbosslog.JBossLog;
 
 /**
@@ -23,8 +22,6 @@ import lombok.extern.jbosslog.JBossLog;
  */
 @JBossLog
 final class ConfigurationDrift {
-    private static final int STREAM_NOT_FOUND = 10059;
-    private static final int CONSUMER_NOT_FOUND = 10014;
 
     private final String resource;
     private final List<String> differences = new ArrayList<>();
@@ -61,32 +58,6 @@ final class ConfigurationDrift {
             log.warnf("%s already exists and differs from its configuration, which is not applied to it: %s", resource,
                     String.join(", ", differences));
         }
-    }
-
-    /**
-     * Whether the failure means the stream (or the bucket backed by it) does not exist.
-     */
-    static boolean isStreamNotFound(@NonNull Throwable failure) {
-        return apiErrorCode(failure) == STREAM_NOT_FOUND;
-    }
-
-    /**
-     * Whether the failure means the consumer does not exist, while its stream does.
-     */
-    static boolean isConsumerNotFound(@NonNull Throwable failure) {
-        return apiErrorCode(failure) == CONSUMER_NOT_FOUND;
-    }
-
-    /**
-     * The API error code of the failure, which may be wrapped (as by {@code Unchecked}), or -1 if it has none.
-     */
-    private static int apiErrorCode(@NonNull Throwable failure) {
-        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
-            if (cause instanceof JetStreamApiException e) {
-                return e.getApiErrorCode();
-            }
-        }
-        return -1;
     }
 
     private static boolean equal(@Nullable Object configured, @Nullable Object actual) {
