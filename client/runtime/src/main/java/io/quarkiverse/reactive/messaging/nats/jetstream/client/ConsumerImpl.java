@@ -8,6 +8,7 @@ import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
 import org.jspecify.annotations.NonNull;
@@ -117,31 +118,42 @@ class ConsumerImpl implements Consumer {
     @Override
     public @NonNull <T> Multi<Message<T>> subscribe(@NonNull String stream,
             @NonNull String consumer) {
-        return subscribe(stream, consumer, byPayloadTypeHeader(), false);
+        return subscribe(stream, consumer, byPayloadTypeHeader(), false, this::terminate);
     }
 
     @Override
     public @NonNull <T> Multi<Message<T>> subscribeFailingOnMissedHeartbeats(@NonNull String stream,
-            @NonNull String consumer) {
-        return subscribe(stream, consumer, byPayloadTypeHeader(), true);
+            @NonNull String consumer, @NonNull ReceiveFailureHandler onFailure) {
+        return subscribe(stream, consumer, byPayloadTypeHeader(), true, onFailure);
     }
 
     @Override
     public @NonNull <T> Multi<Message<T>> subscribe(@NonNull String stream,
             @NonNull String consumer,
             @NonNull Class<T> clazz) {
-        return subscribe(stream, consumer, byClass(clazz), false);
+        return subscribe(stream, consumer, byClass(clazz), false, this::terminate);
     }
 
     private <T> @NonNull Uni<Message<T>> next(@NonNull final String stream,
             @NonNull final String consumer,
             @NonNull final Duration timeout,
             @NonNull final Deserializer<T> deserializer) {
-        final var messages = consumerContext(stream, consumer)
-                .chain(consumerContext -> next(consumerContext, timeout))
-                .toMulti();
-        return receive(messages, receiveTracer, deserializer, this::terminate)
-                .toUni()
+        return Uni.createFrom().deferred(() -> {
+            final var messages = consumerContext(stream, consumer)
+                    .chain(consumerContext -> next(consumerContext, timeout))
+                    .toMulti();
+            // A message that cannot be delivered is terminated, and fails the result, so that it is not mistaken for
+            // no message at all
+            final var undeliverable = new AtomicReference<Throwable>();
+            return receive(messages, receiveTracer, deserializer, (message, failure) -> {
+                undeliverable.set(failure);
+                terminate(message, failure);
+            })
+                    .toUni()
+                    .onItem().ifNull().switchTo(() -> undeliverable.get() == null
+                            ? Uni.createFrom().nullItem()
+                            : Uni.createFrom().failure(new SubscriptionException(undeliverable.get())));
+        })
                 .runSubscriptionOn(threadPool())
                 .emitOn(this::runOnContext);
     }
@@ -187,7 +199,8 @@ class ConsumerImpl implements Consumer {
     private <T> @NonNull Multi<Message<T>> subscribe(@NonNull final String stream,
             @NonNull final String consumer,
             @NonNull final Deserializer<T> deserializer,
-            final boolean failOnMissedHeartbeats) {
+            final boolean failOnMissedHeartbeats,
+            @NonNull final ReceiveFailureHandler onFailure) {
         // the worker thread is created per subscription, so the result can be retried and subscribed to again
         return Multi.createFrom().deferred(() -> {
             final var executorService = Executors.newSingleThreadExecutor(ConsumerWorkerThread::new);
@@ -202,7 +215,7 @@ class ConsumerImpl implements Consumer {
                     .transformToMulti(tuple -> subscribe(stream, consumer, tuple.getItem1(),
                             ConsumerConfiguration.of(tuple.getItem2().getConsumerConfiguration()),
                             failOnMissedHeartbeats));
-            return receive(messages, processTracer, deserializer, this::terminate)
+            return receive(messages, processTracer, deserializer, onFailure)
                     .runSubscriptionOn(executorService)
                     .emitOn(this::runOnContext)
                     .onTermination().invoke(executorService::shutdown);

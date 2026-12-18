@@ -128,8 +128,8 @@ class ClientImpl implements Client {
 
     @Override
     public @NonNull <T> Multi<Message<T>> subscribeFailingOnMissedHeartbeats(@NonNull String stream,
-            @NonNull String consumer) {
-        return this.consumer.subscribeFailingOnMissedHeartbeats(stream, consumer);
+            @NonNull String consumer, @NonNull ReceiveFailureHandler onFailure) {
+        return this.consumer.subscribeFailingOnMissedHeartbeats(stream, consumer, onFailure);
     }
 
     @Override

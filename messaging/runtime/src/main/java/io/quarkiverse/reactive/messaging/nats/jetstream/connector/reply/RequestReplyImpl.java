@@ -167,6 +167,29 @@ public class RequestReplyImpl<Req, Rep> extends MutinyEmitterImpl<Req> implement
     }
 
     /**
+     * A reply that cannot be deserialized (or whose payload type cannot be resolved) fails the request it answers right
+     * away, instead of leaving it to time out, and is terminated.
+     */
+    private void onUndeliverableReply(
+            final io.quarkiverse.reactive.messaging.nats.jetstream.client.message.Message<byte[]> message,
+            final Throwable failure) {
+        final Optional<String> correlationId = message.getMetadata(MessageHeaders.class)
+                .flatMap(MessageHeaders::correlationId)
+                .flatMap(id -> channelConfiguration.replyCorrelationIdHandler().parse(id));
+        log.warnf(failure, "Failed to read reply with correlation id '%s' on channel '%s': %s",
+                correlationId.orElse("?"), channelConfiguration.name(), failure.getMessage());
+        correlationId.map(pendingReplies::get).filter(pending -> !pending.done())
+                .ifPresent(pending -> pending.fail(new IllegalStateException(String.format(
+                        "The reply to request '%s' on channel '%s' cannot be read: %s", correlationId.get(),
+                        channelConfiguration.name(), failure.getMessage()), failure)));
+        message.term(failure).whenComplete((ignored, termFailure) -> {
+            if (termFailure != null) {
+                log.debugf(termFailure, "Failed to terminate unreadable reply");
+            }
+        });
+    }
+
+    /**
      * @return the current reply subscription, set up by the first caller; concurrent callers share one set-up
      */
     private Uni<ReplySubscription> replySubscription() {
@@ -199,7 +222,7 @@ public class RequestReplyImpl<Req, Rep> extends MutinyEmitterImpl<Req> implement
             log.debugf("Starting reply subscription of consumer '%s' for channel '%s'", consumer.name(),
                     channelConfiguration.name());
             final var cancellable = client.<Rep> subscribeFailingOnMissedHeartbeats(channelConfiguration.stream(),
-                    consumer.name())
+                    consumer.name(), this::onUndeliverableReply)
                     .map(Messages::incoming)
                     .subscribe().with(this::onReply, failure -> onSubscriptionFailure(setup.get(), failure));
             return new ReplySubscription(client, consumer, cancellable);

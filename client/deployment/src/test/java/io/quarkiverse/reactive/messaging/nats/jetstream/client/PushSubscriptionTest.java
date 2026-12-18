@@ -107,7 +107,8 @@ public class PushSubscriptionTest {
         final var failure = new AtomicReference<Throwable>();
         final var received = new CountDownLatch(1);
         final var messages = failOnMissedHeartbeats
-                ? client.<String> subscribeFailingOnMissedHeartbeats("client-test", consumer)
+                ? client.<String> subscribeFailingOnMissedHeartbeats("client-test", consumer,
+                        (message, ignored) -> message.term())
                 : client.<String> subscribe("client-test", consumer);
         messages.subscribe().with(message -> {
             received.countDown();
