@@ -59,6 +59,7 @@ public class PublisherChannelConfigurationFactoryImpl implements PublisherChanne
                 .replySubject(nonBlank(channelConfig.getReplySubject()))
                 .replyTimeout(Optional.of(Duration.ofMillis(channelConfig.getReplyTimeout())))
                 .replyInactiveThreshold(Optional.of(Duration.ofMillis(channelConfig.getReplyInactiveThreshold())))
+                .replyIdleHeartbeat(replyIdleHeartbeat(name, channelConfig.getReplyIdleHeartbeat()))
                 .replyCorrelationIdHandler(
                         resolveHandler(correlationIdHandlers, CorrelationIdHandler.class, name,
                                 "reply.correlation-id.handler", correlationIdHandlerId))
@@ -87,6 +88,14 @@ public class PublisherChannelConfigurationFactoryImpl implements PublisherChanne
                     "Invalid max-inflight %d for channel: %s, must be at least 1", maxInflight, channel));
         }
         return maxInflight;
+    }
+
+    private Optional<Duration> replyIdleHeartbeat(final String channel, final long idleHeartbeat) {
+        if (idleHeartbeat < 0) {
+            throw new IllegalArgumentException(String.format(
+                    "Invalid reply.idle-heartbeat %d for channel: %s, must not be negative", idleHeartbeat, channel));
+        }
+        return idleHeartbeat == 0 ? Optional.empty() : Optional.of(Duration.ofMillis(idleHeartbeat));
     }
 
     private Optional<String> nonBlank(final Optional<String> value) {

@@ -20,6 +20,7 @@ record PublisherChannelConfigurationImpl(
         @NonNull Optional<String> replySubject,
         @NonNull Optional<Duration> replyTimeout,
         @NonNull Optional<Duration> replyInactiveThreshold,
+        @NonNull Optional<Duration> replyIdleHeartbeat,
         @NonNull CorrelationIdHandler replyCorrelationIdHandler,
         @NonNull Optional<ReplyFailureHandler> replyFailureHandler) implements PublisherChannelConfiguration {
 }

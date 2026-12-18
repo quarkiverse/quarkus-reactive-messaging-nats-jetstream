@@ -11,6 +11,7 @@ import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
 import io.nats.client.*;
+import io.quarkiverse.reactive.messaging.nats.jetstream.client.connection.HeartbeatAlarms;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.connection.NativeConnection;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.consumer.*;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.consumer.Consumer;
@@ -34,18 +35,21 @@ class ConsumerImpl implements Consumer {
     private final PayloadTypes payloadTypes;
     private final Tracer receiveTracer;
     private final Tracer processTracer;
+    private final HeartbeatAlarms heartbeatAlarms;
 
     ConsumerImpl(@NonNull final NativeConnection connection,
             @NonNull final Context context,
             @NonNull final Serializer serializer,
             @NonNull final PayloadTypes payloadTypes,
-            @NonNull final TracerFactory tracerFactory) {
+            @NonNull final TracerFactory tracerFactory,
+            @NonNull final HeartbeatAlarms heartbeatAlarms) {
         this.connection = connection;
         this.context = context;
         this.serializer = serializer;
         this.payloadTypes = payloadTypes;
         this.receiveTracer = tracerFactory.create(Operation.RECEIVE);
         this.processTracer = tracerFactory.create(Operation.PROCESS);
+        this.heartbeatAlarms = heartbeatAlarms;
     }
 
     @Override
@@ -82,14 +86,28 @@ class ConsumerImpl implements Consumer {
             final @NonNull String consumer,
             final @NonNull Duration timeout,
             final int batchSize) {
-        return subscribe(stream, consumer, timeout, batchSize, byPayloadTypeHeader());
+        return subscribe(stream, consumer, timeout, batchSize, byPayloadTypeHeader(), this::terminate);
     }
 
     @Override
     public @NonNull <T> Multi<Message<T>> subscribe(@NonNull String stream,
             @NonNull String consumer, @NonNull Duration timeout, int batchSize,
             @NonNull Class<T> clazz) {
-        return subscribe(stream, consumer, timeout, batchSize, byClass(clazz));
+        return subscribe(stream, consumer, timeout, batchSize, byClass(clazz), this::terminate);
+    }
+
+    @Override
+    public @NonNull <T> Multi<Message<T>> subscribe(@NonNull String stream,
+            @NonNull String consumer, @NonNull Duration timeout, int batchSize,
+            @NonNull ReceiveFailureHandler onFailure) {
+        return subscribe(stream, consumer, timeout, batchSize, byPayloadTypeHeader(), onFailure);
+    }
+
+    @Override
+    public @NonNull <T> Multi<Message<T>> subscribe(@NonNull String stream,
+            @NonNull String consumer, @NonNull Duration timeout, int batchSize,
+            @NonNull Class<T> clazz, @NonNull ReceiveFailureHandler onFailure) {
+        return subscribe(stream, consumer, timeout, batchSize, byClass(clazz), onFailure);
     }
 
     @Override
@@ -112,7 +130,7 @@ class ConsumerImpl implements Consumer {
         final var messages = consumerContext(stream, consumer)
                 .chain(consumerContext -> next(consumerContext, timeout))
                 .toMulti();
-        return receive(messages, receiveTracer, deserializer)
+        return receive(messages, receiveTracer, deserializer, this::terminate)
                 .toUni()
                 .runSubscriptionOn(threadPool())
                 .emitOn(this::runOnContext);
@@ -125,7 +143,7 @@ class ConsumerImpl implements Consumer {
             @NonNull final Deserializer<T> deserializer) {
         final var messages = pullSubscription(subscription(stream, consumer),
                 subscription -> fetch(subscription, timeout, batchSize));
-        return receive(messages, receiveTracer, deserializer)
+        return receive(messages, receiveTracer, deserializer, this::terminate)
                 .runSubscriptionOn(threadPool())
                 .emitOn(this::runOnContext);
     }
@@ -134,7 +152,8 @@ class ConsumerImpl implements Consumer {
             @NonNull final String consumer,
             @NonNull final Duration timeout,
             final int batchSize,
-            @NonNull final Deserializer<T> deserializer) {
+            @NonNull final Deserializer<T> deserializer,
+            @NonNull final ReceiveFailureHandler onFailure) {
         // the worker thread is created per subscription, so the result can be retried and subscribed to again
         return Multi.createFrom().deferred(() -> {
             final var executorService = Executors.newSingleThreadExecutor(ConsumerWorkerThread::new);
@@ -143,7 +162,7 @@ class ConsumerImpl implements Consumer {
                             .uni(() -> Uni.createFrom().item(42).runSubscriptionOn(executorService))
                             .whilst(v -> true)
                             .onItem().transformToMultiAndConcatenate(v -> fetch(subscription, timeout, batchSize)));
-            return receive(messages, processTracer, deserializer)
+            return receive(messages, processTracer, deserializer, onFailure)
                     .emitOn(this::runOnContext)
                     .onTermination().invoke(executorService::shutdown);
         });
@@ -157,12 +176,15 @@ class ConsumerImpl implements Consumer {
             final var executorService = Executors.newSingleThreadExecutor(ConsumerWorkerThread::new);
             final var consumerManagement = new ConsumerManagementImpl(stream, connection, context);
             // the lookup does not hop to the client's context, so binding the subscription stays off the event loop
-            final var messages = Uni.combine().all().unis(jetStream(), consumerManagement.consumerInfo(consumer))
+            final var consumerInfo = consumerManagement.consumerInfo(consumer)
+                    .onItem().ifNull().failWith(() -> new IllegalStateException(
+                            String.format("Consumer '%s' not found in stream '%s'", consumer, stream)));
+            final var messages = Uni.combine().all().unis(jetStream(), consumerInfo)
                     .asTuple()
                     .onItem()
                     .transformToMulti(tuple -> subscribe(stream, consumer, tuple.getItem1(),
                             ConsumerConfiguration.of(tuple.getItem2().getConsumerConfiguration())));
-            return receive(messages, processTracer, deserializer)
+            return receive(messages, processTracer, deserializer, this::terminate)
                     .runSubscriptionOn(executorService)
                     .emitOn(this::runOnContext)
                     .onTermination().invoke(executorService::shutdown);
@@ -172,52 +194,54 @@ class ConsumerImpl implements Consumer {
     /**
      * The receive pipeline shared by {@code next}, {@code fetch} and both {@code subscribe} variants: traces each
      * received message in order, deserializes its payload with the given strategy, and reports failures as
-     * {@link SubscriptionException}. A message that cannot be deserialized is terminated and skipped, so it neither
-     * fails the stream nor holds up the messages after it. Threading is left to the caller.
+     * {@link SubscriptionException}. A message that cannot be deserialized is handed to the given handler and skipped,
+     * so it neither fails the stream nor holds up the messages after it. Threading is left to the caller.
      */
     private <T> @NonNull Multi<Message<T>> receive(@NonNull final Multi<Message<byte[]>> messages,
             @NonNull final Tracer tracer,
-            @NonNull final Deserializer<T> deserializer) {
+            @NonNull final Deserializer<T> deserializer,
+            @NonNull final ReceiveFailureHandler onFailure) {
         return messages
                 .onItem().transformToUni(message -> tracer.withTrace(context.withProcessingContext(message)))
                 .concatenate()
-                .onItem().transformToUniAndConcatenate(message -> deserialize(message, deserializer))
+                .onItem().transformToUniAndConcatenate(message -> deserialize(message, deserializer, onFailure))
                 .onFailure().transform(SubscriptionException::new);
     }
 
     /**
-     * Deserializes the message, or terminates it when that fails. Emits null for a terminated message, which drops it
-     * from the receive stream.
+     * Deserializes the message, or hands it to the failure handler when that fails. Emits null for a message that
+     * failed, which drops it from the receive stream.
      */
     private <T> @NonNull Uni<Message<T>> deserialize(@NonNull final Message<byte[]> message,
-            @NonNull final Deserializer<T> deserializer) {
+            @NonNull final Deserializer<T> deserializer,
+            @NonNull final ReceiveFailureHandler onFailure) {
         try {
             return Uni.createFrom().item(deserializer.deserialize(message));
         } catch (Exception failure) {
-            return terminate(message, failure);
+            try {
+                onFailure.handle(message, failure);
+            } catch (RuntimeException handlerFailure) {
+                log.warnf(handlerFailure, "Failed to handle %s, which could not be deserialized: %s", describe(message),
+                        handlerFailure.getMessage());
+            }
+            return Uni.createFrom().nullItem();
         }
     }
 
     /**
-     * Terminates a message that cannot be deserialized, so that it is not redelivered. The nack ends its processing
-     * span with the failure. The receive stream does not wait for the termination, so the messages after it are not
-     * held up, and their deserialization stays on the receiving thread.
+     * The default {@link ReceiveFailureHandler}: terminates a message that cannot be deserialized, so that it is not
+     * redelivered. The nack ends its processing span with the failure. The receive stream does not wait for the
+     * termination, so the messages after it are not held up, and their deserialization stays on the receiving thread.
      */
-    private <T> @NonNull Uni<Message<T>> terminate(@NonNull final Message<byte[]> message,
-            @NonNull final Exception failure) {
+    private void terminate(@NonNull final Message<byte[]> message, @NonNull final Throwable failure) {
         final var description = describe(message);
         log.warnf(failure, "Terminating %s, it could not be deserialized: %s", description, failure.getMessage());
-        try {
-            message.nack(failure, Metadata.of(NotAcknowledgeMetadata.terminate()))
-                    .whenComplete((ignored, termFailure) -> {
-                        if (termFailure != null) {
-                            log.warnf(termFailure, "Failed to terminate %s: %s", description, termFailure.getMessage());
-                        }
-                    });
-        } catch (RuntimeException termFailure) {
-            log.warnf(termFailure, "Failed to terminate %s: %s", description, termFailure.getMessage());
-        }
-        return Uni.createFrom().nullItem();
+        message.term(failure)
+                .whenComplete((ignored, termFailure) -> {
+                    if (termFailure != null) {
+                        log.warnf(termFailure, "Failed to terminate %s: %s", description, termFailure.getMessage());
+                    }
+                });
     }
 
     private static @NonNull String describe(@NonNull final Message<byte[]> message) {
@@ -238,17 +262,36 @@ class ConsumerImpl implements Consumer {
      * Subscribes to the given pull subscription for each subscriber, and unsubscribes it when the messages read from it
      * complete, fail or are cancelled, so that no subscription is left behind on the connection.
      */
-    private @NonNull Multi<Message<byte[]>> pullSubscription(@NonNull final Uni<NativeSubscription> subscription,
-            @NonNull final Function<NativeSubscription, Multi<Message<byte[]>>> messages) {
+    private @NonNull Multi<Message<byte[]>> pullSubscription(@NonNull final Uni<PullSubscription> subscription,
+            @NonNull final Function<PullSubscription, Multi<Message<byte[]>>> messages) {
         return Multi.createFrom().resourceFromUni(() -> subscription, messages)
-                .withFinalizer(this::unsubscribe);
+                .withFinalizer(this::release);
     }
 
-    private @NonNull Uni<NativeSubscription> subscription(@NonNull final String stream, @NonNull final String consumer) {
+    /**
+     * Binds a pull subscription to the consumer and looks the consumer up once, before any message is taken, so that a
+     * failing lookup cannot lose a message that was already taken from the consumer.
+     */
+    private @NonNull Uni<PullSubscription> subscription(@NonNull final String stream, @NonNull final String consumer) {
         return jetStream()
                 .chain(jetStream -> Uni.createFrom().item(
                         Unchecked.supplier(() -> jetStream.subscribe(null, PullSubscribeOptions.bind(stream, consumer)))))
-                .map(NativeSubscription::of);
+                .map(NativeSubscription::of)
+                .map(Unchecked.<NativeSubscription, PullSubscription> function(this::bind));
+    }
+
+    private @NonNull PullSubscription bind(@NonNull final NativeSubscription subscription) throws Exception {
+        try {
+            return new PullSubscription(subscription,
+                    ConsumerConfiguration.of(subscription.getConsumerInfo().getConsumerConfiguration()));
+        } catch (Exception e) {
+            unsubscribe(subscription);
+            throw e;
+        }
+    }
+
+    private void release(@NonNull final PullSubscription subscription) {
+        unsubscribe(subscription.subscription());
     }
 
     private void unsubscribe(@NonNull final NativeSubscription subscription) {
@@ -269,36 +312,59 @@ class ConsumerImpl implements Consumer {
                     emitter.complete(io.quarkiverse.reactive.messaging.nats.jetstream.client.message.Message.of(
                             NativeMessage.of(message),
                             context,
-                            ConsumerConfiguration.of(consumerContext.getConsumerInfo().getConsumerConfiguration())));
+                            consumerConfiguration(consumerContext)));
+                } else if (connection().getStatus() == Connection.Status.CLOSED) {
+                    // the NATS client returns no message when it cannot pull because the connection is closed
+                    emitter.fail(new IllegalStateException("Connection closed"));
                 } else {
                     emitter.complete(null);
                 }
-            } catch (JetStreamStatusException e) {
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
                 emitter.fail(e);
-            } catch (IllegalStateException | InterruptedException e) {
-                emitter.complete(null);
             } catch (Exception e) {
+                // including the IllegalStateException of a connection that closed while waiting
                 emitter.fail(e);
             }
         });
     }
 
+    /**
+     * The consumer's configuration from the information the consumer context looked up when it was created, so that no
+     * server round trip is made after a message was taken.
+     */
+    private @NonNull ConsumerConfiguration consumerConfiguration(@NonNull final NativeConsumerContext consumerContext)
+            throws Exception {
+        final var cached = consumerContext.getCachedConsumerInfo();
+        return ConsumerConfiguration
+                .of((cached != null ? cached : consumerContext.getConsumerInfo()).getConsumerConfiguration());
+    }
+
+    /**
+     * Takes up to a batch of messages from the pull subscription. A cancelled fetch takes no further messages, and
+     * a message taken when the fetch was cancelled is nacked, so that it is redelivered right away.
+     */
     private @NonNull Multi<Message<byte[]>> fetch(
-            @NonNull final NativeSubscription subscription,
+            @NonNull final PullSubscription subscription,
             @Nullable final Duration timeout,
             final int batchSize) {
         return Multi.createFrom().emitter(emitter -> {
             try {
-                final var consumerConfiguration = ConsumerConfiguration
-                        .of(subscription.getConsumerInfo().getConsumerConfiguration());
-                final var iterator = subscription.iterate(batchSize, timeout);
-                while (iterator.hasNext()) {
+                final var iterator = subscription.subscription().iterate(batchSize, timeout);
+                while (!emitter.isCancelled() && iterator.hasNext()) {
+                    final var message = iterator.next();
+                    if (emitter.isCancelled()) {
+                        nak(message);
+                        return;
+                    }
                     emitter.emit(io.quarkiverse.reactive.messaging.nats.jetstream.client.message.Message.of(
-                            NativeMessage.of(iterator.next()),
+                            NativeMessage.of(message),
                             context,
-                            consumerConfiguration));
+                            subscription.configuration()));
                 }
-                emitter.complete();
+                if (!emitter.isCancelled()) {
+                    emitter.complete();
+                }
             } catch (Exception failure) {
                 // including the IllegalStateException of a closed connection, which ends a pull subscription instead
                 // of repeating the fetch forever; a cancelled fetch fails because its subscription was released
@@ -307,6 +373,14 @@ class ConsumerImpl implements Consumer {
                 }
             }
         });
+    }
+
+    private static void nak(final io.nats.client.@NonNull Message message) {
+        try {
+            message.nak();
+        } catch (RuntimeException e) {
+            log.debugf(e, "Failed to nak a message of a cancelled fetch: %s", e.getMessage());
+        }
     }
 
     @SuppressWarnings("resource")
@@ -332,7 +406,16 @@ class ConsumerImpl implements Consumer {
             final var dispatcher = connection().createDispatcher(handler);
             emitter.onTermination(() -> closeDispatcher(dispatcher));
             try {
-                jetStream.subscribe(null, dispatcher, handler, false, PushSubscribeOptions.bind(stream, consumer));
+                final var subscription = jetStream.subscribe(null, dispatcher, handler, false,
+                        PushSubscribeOptions.bind(stream, consumer));
+                // Missed idle heartbeats (only when the consumer has one) mean the consumer stopped delivering, for
+                // example because the server removed it while the connection was down, so the subscription fails
+                final var unregister = heartbeatAlarms.register(subscription,
+                        () -> emitter.fail(new HeartbeatAlarmException(stream, consumer)));
+                emitter.onTermination(() -> {
+                    unregister.run();
+                    closeDispatcher(dispatcher);
+                });
                 log.debugf("Subscribed to push consumer '%s' on stream '%s'", consumer, stream);
             } catch (Exception e) {
                 emitter.fail(e);
@@ -348,6 +431,13 @@ class ConsumerImpl implements Consumer {
             // the connection may already be closed, which closes the dispatcher too
             log.debugf(e, "Failed to close dispatcher: %s", e.getMessage());
         }
+    }
+
+    /**
+     * A pull subscription bound to a consumer, with the consumer's configuration looked up when it was bound.
+     */
+    private record PullSubscription(@NonNull NativeSubscription subscription,
+            @NonNull ConsumerConfiguration configuration) {
     }
 
     /**

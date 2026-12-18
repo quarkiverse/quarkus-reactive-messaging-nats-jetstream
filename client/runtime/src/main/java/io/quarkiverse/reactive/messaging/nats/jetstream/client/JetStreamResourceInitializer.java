@@ -78,6 +78,10 @@ public class JetStreamResourceInitializer {
 
     private void addConsumerIfAbsent(@NonNull Client client, @NonNull String stream,
             @NonNull ConsumerConfiguration configuration) {
+        if (!configuration.durable()) {
+            log.warnf("Consumer %s on stream %s is not durable: the server may delete it when it is inactive. "
+                    + "Set durable=true to keep it", configuration.name(), stream);
+        }
         try {
             client.consumerManagement(stream).addIfAbsent(configuration).await().indefinitely();
         } catch (Exception e) {
@@ -90,7 +94,12 @@ public class JetStreamResourceInitializer {
         streams.forEach(configuration -> addStreamIfAbsent(client, configuration));
     }
 
+    @SuppressWarnings("removal")
     private void addStreamIfAbsent(@NonNull Client client, @NonNull StreamConfiguration configuration) {
+        if (configuration.sealed()) {
+            log.warnf("The sealed setting of stream %s is deprecated and has no effect: a stream cannot be created sealed",
+                    configuration.name());
+        }
         try {
             client.streamManagement().addIfAbsent(configuration).await().indefinitely();
         } catch (Exception e) {

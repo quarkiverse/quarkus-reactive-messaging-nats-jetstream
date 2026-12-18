@@ -39,6 +39,8 @@ import lombok.extern.jbosslog.JBossLog;
  * completes or fails the outstanding call. Unmatched replies (including traffic from other requestor instances) are
  * acknowledged and dropped. The reply subscription is set up once, without blocking, by the first request; if it
  * fails or is reset, its reply consumer is deleted, the pending replies fail, and the next request sets it up again.
+ * The reply consumer has an idle heartbeat, so a reply consumer the server removed (after a disconnect longer than its
+ * inactive threshold) fails the reply subscription when its heartbeats are missed.
  */
 @JBossLog
 public class RequestReplyImpl<Req, Rep> extends MutinyEmitterImpl<Req> implements RequestReply<Req, Rep> {
@@ -208,7 +210,7 @@ public class RequestReplyImpl<Req, Rep> extends MutinyEmitterImpl<Req> implement
                 .replaceAll("_") + "-" + UUID.randomUUID();
         final var deliverSubject = "_js_reply." + consumerName;
         final var configuration = new ConsumerConfiguration(consumerName, replySubject(), deliverSubject,
-                Optional.of(inactiveThreshold()));
+                Optional.of(inactiveThreshold()), channelConfiguration.replyIdleHeartbeat());
         return client.consumerManagement(channelConfiguration.stream()).addIfAbsent(configuration)
                 .onItem().invoke(consumer -> log.debugf("Created reply consumer '%s' for channel '%s'", consumer.name(),
                         channelConfiguration.name()));

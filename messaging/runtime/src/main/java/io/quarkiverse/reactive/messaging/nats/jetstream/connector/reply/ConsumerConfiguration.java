@@ -19,7 +19,8 @@ import lombok.Builder;
 record ConsumerConfiguration(@NonNull String name,
         @NonNull String replySubject,
         @NonNull String deliverSubject,
-        @NonNull Optional<Duration> inactiveThreshold)
+        @NonNull Optional<Duration> inactiveThreshold,
+        @NonNull Optional<Duration> idleHeartbeat)
         implements
             io.quarkiverse.reactive.messaging.nats.jetstream.client.consumer.configuration.ConsumerConfiguration {
 
@@ -143,7 +144,7 @@ record ConsumerConfiguration(@NonNull String name,
 
             @Override
             public @NonNull Optional<Duration> idleHeartbeat() {
-                return Optional.empty();
+                return idleHeartbeat;
             }
 
             @Override

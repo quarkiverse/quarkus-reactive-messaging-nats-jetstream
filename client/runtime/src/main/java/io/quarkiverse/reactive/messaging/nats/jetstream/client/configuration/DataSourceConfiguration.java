@@ -30,7 +30,7 @@ public interface DataSourceConfiguration {
     ThreadPoolConfiguration threadPool();
 
     /**
-     * The stream configurations. The map key is the name of the stream.
+     * The stream configurations. The name of a stream defaults to its map key.
      */
     Map<String, StreamConfiguration> streams();
 
@@ -40,12 +40,12 @@ public interface DataSourceConfiguration {
      * instances of {@link Consumer}, which provide details about each consumer's
      * configuration and associated stream.
      *
-     * @return a map where the key is the consumer name and the value is the corresponding {@link Consumer}
+     * @return a map where the key is the default consumer name and the value is the corresponding {@link Consumer}
      */
     Map<String, Consumer> consumers();
 
     /**
-     * The key value configurations. The map key is the bucket name of the key value.
+     * The key value configurations. The bucket name of a key value defaults to its map key.
      */
     Map<String, KeyValueConfiguration> keyValues();
 
@@ -55,7 +55,7 @@ public interface DataSourceConfiguration {
      * are instances of {@link ObjectStoreConfiguration}, which define the details
      * for each object store's setup and behavior.
      *
-     * @return a map where the key is the name of the object store and the value
+     * @return a map where the key is the default bucket name of the object store and the value
      *         is the corresponding {@link ObjectStoreConfiguration}.
      */
     Map<String, ObjectStoreConfiguration> objectStores();
