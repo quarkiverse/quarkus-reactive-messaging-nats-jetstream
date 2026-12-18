@@ -144,10 +144,12 @@ class ConsumerImpl implements Consumer {
             @NonNull String consumer) {
         final var executorService = Executors.newSingleThreadExecutor(ConsumerWorkerThread::new);
         final var consumerManagement = new ConsumerManagementImpl(stream, connection, context);
-        return Uni.combine().all().unis(jetStream(), consumerManagement.consumer(consumer))
+        // the lookup does not hop to the client's context, so binding the subscription stays off the event loop
+        return Uni.combine().all().unis(jetStream(), consumerManagement.consumerInfo(consumer))
                 .asTuple()
                 .onItem()
-                .transformToMulti(tuple -> subscribe(stream, consumer, tuple.getItem1(), tuple.getItem2().configuration()))
+                .transformToMulti(tuple -> subscribe(stream, consumer, tuple.getItem1(),
+                        ConsumerConfiguration.of(tuple.getItem2().getConsumerConfiguration())))
                 .select().where(Objects::nonNull)
                 .onItem().transformToUni(message -> processTracer.withTrace(context.withProcessingContext(message)))
                 .concatenate()
@@ -165,10 +167,12 @@ class ConsumerImpl implements Consumer {
 
         final var executorService = Executors.newSingleThreadExecutor(ConsumerWorkerThread::new);
         final var consumerManagement = new ConsumerManagementImpl(stream, connection, context);
-        return Uni.combine().all().unis(jetStream(), consumerManagement.consumer(consumer))
+        // the lookup does not hop to the client's context, so binding the subscription stays off the event loop
+        return Uni.combine().all().unis(jetStream(), consumerManagement.consumerInfo(consumer))
                 .asTuple()
                 .onItem()
-                .transformToMulti(tuple -> subscribe(stream, consumer, tuple.getItem1(), tuple.getItem2().configuration()))
+                .transformToMulti(tuple -> subscribe(stream, consumer, tuple.getItem1(),
+                        ConsumerConfiguration.of(tuple.getItem2().getConsumerConfiguration())))
                 .select().where(Objects::nonNull)
                 .onItem().transformToUni(message -> processTracer.withTrace(context.withProcessingContext(message)))
                 .concatenate()
