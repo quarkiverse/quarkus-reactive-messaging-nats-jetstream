@@ -24,10 +24,10 @@ import lombok.extern.jbosslog.JBossLog;
 
 /**
  * Creates the JetStream {@link Client} synthetic CDI bean of a datasource. One {@link Client} bean is registered per
- * configured datasource by {@code JetStreamProcessor}, which passes the datasource name as the
- * {@value #DATASOURCE_PARAM} parameter and declares every bean resolved here as an injection point. The connection
- * reports its errors to the {@link io.nats.client.ErrorListener} bean qualified with {@code @Identifier(datasource)},
- * when there is one.
+ * configured datasource by {@code NatsClientProcessor} in the client deployment module, which passes the datasource
+ * name as the {@value #DATASOURCE_PARAM} parameter and declares every bean resolved here as an injection point. The
+ * connection reports its errors to the {@link io.nats.client.ErrorListener} bean qualified with
+ * {@code @Identifier(datasource)}, when there is one.
  */
 @JBossLog
 public class ClientBeanCreator implements BeanCreator<Client> {

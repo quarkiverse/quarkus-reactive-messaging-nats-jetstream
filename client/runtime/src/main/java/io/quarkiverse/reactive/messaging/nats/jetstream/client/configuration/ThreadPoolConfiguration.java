@@ -8,8 +8,10 @@ import org.jspecify.annotations.NonNull;
 import io.smallrye.config.WithDefault;
 
 /**
- * The configuration of the thread pool owned by the client of a datasource. The blocking calls of publishing a
- * message (sending it and waiting for the JetStream acknowledgement) run on this pool.
+ * The configuration of the thread pool owned by the client of a datasource. All blocking calls of the client run on
+ * this pool: publishing a message (sending it and waiting for the JetStream acknowledgement), {@code next} and
+ * {@code fetch}, and managing streams, consumers, key-value stores and object stores. The NATS connection itself does
+ * not use this pool.
  */
 public interface ThreadPoolConfiguration {
 
