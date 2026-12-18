@@ -28,8 +28,8 @@ import io.quarkus.test.QuarkusExtensionTest;
 import io.restassured.RestAssured;
 
 /**
- * A message an incoming channel cannot deserialize, or whose payload type it cannot resolve, is terminated on its own:
- * the channel stays healthy and keeps delivering the messages after it.
+ * A message an incoming channel cannot deserialize is terminated on its own, and one whose payload type it cannot resolve
+ * goes through the channel's failure strategy: the channel stays healthy and keeps delivering the messages after it.
  */
 class PoisonMessageTest {
     private static final Duration TIMEOUT = Duration.ofSeconds(10);
@@ -79,14 +79,30 @@ class PoisonMessageTest {
     }
 
     @Test
-    void typeHeaderNotAllowedIsTerminatedAndTheChannelKeepsDelivering() throws Exception {
-        publishRaw("poison-untyped", "java.io.File", "\"/tmp\"");
-        client.publish(Message.of(new Data("allowed")), STREAM, "poison-untyped").await().atMost(TIMEOUT);
+    void typeHeaderNotAllowedGoesThroughTheDefaultFailureStrategyAndTheChannelKeepsDelivering() throws Exception {
+        publishRaw("poison-header-nak", "java.io.File", "\"/tmp\"");
+        client.publish(Message.of(new Data("allowed")), STREAM, "poison-header-nak").await().atMost(TIMEOUT);
 
-        await().atMost(TIMEOUT).until(() -> bean.untyped().contains(new Data("allowed").toString()));
-        assertThat(bean.untyped()).doesNotContain("/tmp");
-        assertNothingPending("untyped-consumer");
+        await().atMost(TIMEOUT).until(() -> bean.headerNak().contains(new Data("allowed").toString()));
+        assertThat(bean.headerNak()).doesNotContain("/tmp");
+        // nak'd, so redelivered (up to max-deliver), rather than terminated
+        await().atMost(TIMEOUT).untilAsserted(() -> assertThat(
+                client.consumerManagement(STREAM).consumer("header-nak-consumer").await().atMost(TIMEOUT).delivered()
+                        .consumerSequence())
+                .isGreaterThanOrEqualTo(4));
         RestAssured.get("/q/health").then().statusCode(200);
+    }
+
+    @Test
+    void typeHeaderNotAllowedIsTerminatedWithTheTermFailureStrategy() throws Exception {
+        publishRaw("poison-header-term", "java.io.File", "\"/tmp\"");
+        client.publish(Message.of(new Data("allowed")), STREAM, "poison-header-term").await().atMost(TIMEOUT);
+
+        await().atMost(TIMEOUT).until(() -> bean.headerTerm().contains(new Data("allowed").toString()));
+        assertThat(bean.headerTerm()).doesNotContain("/tmp");
+        assertNothingPending("header-term-consumer");
+        assertThat(client.consumerManagement(STREAM).consumer("header-term-consumer").await().atMost(TIMEOUT).delivered()
+                .consumerSequence()).isEqualTo(2);
     }
 
     @Test

@@ -229,8 +229,9 @@ class ConsumerImpl implements Consumer {
     }
 
     /**
-     * The default {@link ReceiveFailureHandler}: terminates a message that cannot be deserialized, so that it is not
-     * redelivered. The nack ends its processing span with the failure. The receive stream does not wait for the
+     * The default {@link ReceiveFailureHandler}: terminates a message that cannot be deserialized, or whose payload type
+     * cannot be resolved, so that it is not redelivered. The nack ends its processing span with the failure. The receive stream
+     * does not wait for the
      * termination, so the messages after it are not held up, and their deserialization stays on the receiving thread.
      */
     private void terminate(@NonNull final Message<byte[]> message, @NonNull final Throwable failure) {
@@ -452,7 +453,7 @@ class ConsumerImpl implements Consumer {
     /**
      * Deserializes the payload into the class named by the message's payload type header, or leaves it as a byte array
      * when the header is absent or names a byte array. The header is honoured only for {@link PayloadTypes allowed}
-     * classes; any other type fails the message. An empty payload is read as null.
+     * classes; any other type fails the message with a {@link PayloadTypeException}. An empty payload is read as null.
      */
     @SuppressWarnings("unchecked")
     private <T> @NonNull Deserializer<T> byPayloadTypeHeader() {
@@ -465,11 +466,7 @@ class ConsumerImpl implements Consumer {
                 return (Message<T>) message;
             }
             final Class<T> payloadType = payloadTypes.<T> resolve(payloadTypeName.get())
-                    .orElseThrow(() -> new IllegalArgumentException(String.format(
-                            "Payload type '%s' of the message type header is not allowed or cannot be loaded; configure "
-                                    + "the payload type of the receive or allow the type with "
-                                    + "quarkus.messaging.nats.allowed-payload-types",
-                            payloadTypeName.get())));
+                    .orElseThrow(() -> new PayloadTypeException(payloadTypeName.get()));
             return deserialize(message, payloadType);
         };
     }

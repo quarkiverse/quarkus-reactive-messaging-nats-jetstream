@@ -6,9 +6,11 @@ import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.Message;
 
 /**
  * Decides what happens to a received message that cannot be delivered to the application, because its payload cannot
- * be deserialized or the payload type named by its type header is not allowed or cannot be loaded. The message is
- * dropped from the receive stream in any case, and the stream goes on with the next message. Unless a receive is given
- * a handler, such messages are terminated, so that they are not redelivered.
+ * be deserialized or the payload type named by its type header is not allowed or cannot be loaded (the failure is then
+ * a {@link PayloadTypeException}). The message is dropped from the receive stream in any case, and the stream goes on
+ * with the next message. Unless a receive is given a handler, both kinds of messages are terminated, so that they are
+ * not redelivered. The connector's incoming channels pass a handler that applies the channel's failure strategy to a
+ * message with a {@link PayloadTypeException}.
  */
 @FunctionalInterface
 public interface ReceiveFailureHandler {

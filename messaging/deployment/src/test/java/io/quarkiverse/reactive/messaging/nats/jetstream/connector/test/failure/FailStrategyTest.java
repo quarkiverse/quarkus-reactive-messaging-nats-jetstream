@@ -26,7 +26,7 @@ import io.quarkus.test.QuarkusExtensionTest;
 /**
  * An incoming channel with the {@code fail} failure strategy fails on a message the application nacks, or whose payload
  * type cannot be resolved: it stops delivering messages, reports itself down, and leaves the message to be redelivered
- * rather than terminating it.
+ * rather than terminating it. A message that cannot be deserialized fails the channel too, but is terminated.
  */
 class FailStrategyTest {
     private static final Duration TIMEOUT = Duration.ofSeconds(10);
@@ -35,7 +35,7 @@ class FailStrategyTest {
     @RegisterExtension
     static final QuarkusExtensionTest config = new QuarkusExtensionTest()
             .setArchiveProducer(() -> ShrinkWrap.create(JavaArchive.class)
-                    .addClasses(Readiness.class, FailingConsumingBean.class))
+                    .addClasses(Readiness.class, FailingConsumingBean.class, FailData.class))
             .withConfigurationResource("application-fail-strategy.properties")
             .overrideConfigKey("quarkus.http.test-port", "0");
 
@@ -68,6 +68,20 @@ class FailStrategyTest {
         Thread.sleep(2000);
         assertThat(bean.untyped()).isEmpty();
         assertNotTerminated("fail-untyped-consumer");
+    }
+
+    @Test
+    void undeserializablePayloadIsTerminatedAndFailsTheChannel() throws Exception {
+        Readiness.awaitReady("fail-typed");
+        publishRaw("fail-typed", FailData.class.getName(), "not json");
+        awaitDown("fail-typed");
+
+        assertThat(bean.typed()).isEmpty();
+        // A terminated message counts as acknowledged
+        await().atMost(TIMEOUT).untilAsserted(() -> {
+            final var info = client.consumerManagement(STREAM).consumer("fail-typed-consumer").await().atMost(TIMEOUT);
+            assertThat(info.ackFloor().streamSequence()).isEqualTo(info.delivered().streamSequence()).isPositive();
+        });
     }
 
     private void publish(String subject, String payload) {
