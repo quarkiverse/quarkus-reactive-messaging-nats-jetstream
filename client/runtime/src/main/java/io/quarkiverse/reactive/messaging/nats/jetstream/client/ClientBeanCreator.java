@@ -28,6 +28,9 @@ public class ClientBeanCreator implements BeanCreator<Client> {
         final var datasource = (String) context.getParams().get(DATASOURCE_PARAM);
         final var configuration = dataSourceConfiguration(context.getInjectedReference(ClientConfiguration.class),
                 datasource);
+        if (configuration.connection().servers().isEmpty()) {
+            throw new IllegalStateException(Datasources.noConnectionMessage(datasource));
+        }
         final var connectionConfigurationMapper = context.getInjectedReference(ConnectionConfigurationMapper.class);
         final var clientFactory = new VertxClientFactory(context.getInjectedReference(Vertx.class),
                 context.getInjectedReference(TracerFactory.class));

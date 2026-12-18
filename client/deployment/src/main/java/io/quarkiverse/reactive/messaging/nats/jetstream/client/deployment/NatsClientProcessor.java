@@ -152,6 +152,11 @@ class NatsClientProcessor {
      * injected with a plain, unqualified {@code @Inject Client client}. The actual {@link Client} instance is
      * created by {@link ClientBeanCreator} and closed by {@link ClientBeanDestroyer} on
      * application shutdown.
+     * <p>
+     * The default datasource's bean is always registered, since its connection may be configured at runtime only.
+     * An application that only uses named datasources may leave it without servers: it is then never connected,
+     * and using it fails with a message naming the missing setting. Datasources that only appear in runtime
+     * configuration have no bean (ADR 0001).
      */
     @BuildStep
     void createClients(BuildProducer<SyntheticBeanBuildItem> syntheticBeans) {

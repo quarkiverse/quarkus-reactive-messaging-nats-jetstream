@@ -49,6 +49,32 @@ public final class Datasources {
     }
 
     /**
+     * Whether the datasource has a connection, i.e. at least one server is configured. Only the default datasource
+     * can be left without one, by applications that only use named datasources.
+     */
+    public static boolean hasConnection(@NonNull DataSourceConfiguration configuration) {
+        return !configuration.connection().servers().isEmpty();
+    }
+
+    /**
+     * Whether the datasource declares any JetStream resource (stream, consumer, key-value store or object store).
+     */
+    public static boolean hasResources(@NonNull DataSourceConfiguration configuration) {
+        return !configuration.streams().isEmpty() || !configuration.consumers().isEmpty()
+                || !configuration.keyValues().isEmpty() || !configuration.objectStores().isEmpty();
+    }
+
+    /**
+     * The message of the failure reported when the client of a datasource without a connection is used.
+     */
+    public static @NonNull String noConnectionMessage(@NonNull String datasource) {
+        final var property = DEFAULT_DATASOURCE.equals(datasource)
+                ? "quarkus.messaging.nats.connection.servers"
+                : String.format("quarkus.messaging.nats.data-sources.%s.connection.servers", datasource);
+        return String.format("No connection configured for datasource: %s. Set %s", datasource, property);
+    }
+
+    /**
      * The message of the failure reported for a datasource that has no {@link Client} bean.
      */
     public static @NonNull String unknownDatasourceMessage(@NonNull String datasource) {

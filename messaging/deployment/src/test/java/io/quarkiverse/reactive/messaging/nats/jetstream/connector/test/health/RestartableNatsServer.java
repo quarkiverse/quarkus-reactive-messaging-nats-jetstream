@@ -16,7 +16,7 @@ import org.testcontainers.utility.DockerImageName;
  * The test class is loaded by more than one class loader, so the server is shared through system properties to make
  * sure the application and the test use the same container.
  */
-final class RestartableNatsServer {
+public final class RestartableNatsServer {
     private static final int NATS_PORT = 4222;
 
     private final String key;
@@ -25,7 +25,7 @@ final class RestartableNatsServer {
         this.key = key;
     }
 
-    static synchronized RestartableNatsServer shared(String key) {
+    public static synchronized RestartableNatsServer shared(String key) {
         final var server = new RestartableNatsServer(key);
         if (System.getProperty(server.idProperty()) == null) {
             final var port = freePort();
@@ -38,7 +38,7 @@ final class RestartableNatsServer {
         return server;
     }
 
-    String url() {
+    public String url() {
         return "nats://localhost:" + System.getProperty(portProperty());
     }
 
@@ -50,7 +50,7 @@ final class RestartableNatsServer {
         DockerClientFactory.instance().client().startContainerCmd(id()).exec();
     }
 
-    synchronized void remove() {
+    public synchronized void remove() {
         final var id = System.getProperty(idProperty());
         if (id != null) {
             DockerClientFactory.instance().client().removeContainerCmd(id).withForce(true).exec();

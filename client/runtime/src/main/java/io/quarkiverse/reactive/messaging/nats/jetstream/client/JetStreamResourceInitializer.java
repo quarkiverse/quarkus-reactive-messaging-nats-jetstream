@@ -43,7 +43,10 @@ public class JetStreamResourceInitializer {
     }
 
     void onStart(@Observes @Priority(Interceptor.Priority.LIBRARY_BEFORE - 1) StartupEvent event) {
-        addJetstreamResources(DEFAULT_DATASOURCE, configuration);
+        // An application using only named datasources leaves the default datasource without a connection
+        if (Datasources.hasConnection(configuration) || Datasources.hasResources(configuration)) {
+            addJetstreamResources(DEFAULT_DATASOURCE, configuration);
+        }
         configuration.namedDatasource().forEach(this::addJetstreamResources);
     }
 

@@ -8,14 +8,27 @@ import org.jspecify.annotations.NonNull;
 
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.connection.ErrorListener;
 import io.smallrye.config.WithDefault;
+import io.smallrye.config.WithName;
 
 public interface ConnectionConfiguration {
 
     /**
      * A list of URI's nats://{host}:{port} to use for establishing the initial connection to the NATS cluster.
+     * A datasource without servers has no connection: the default datasource may be left unconfigured when an
+     * application only uses named datasources.
      */
     @NonNull
-    List<String> servers();
+    @WithName("servers")
+    Optional<List<String>> configuredServers();
+
+    /**
+     * The servers to connect to, empty when none are configured.
+     *
+     * @return the configured servers, or an empty list
+     */
+    default @NonNull List<String> servers() {
+        return configuredServers().orElse(List.of());
+    }
 
     /**
      * The username to connect to the NATS server
