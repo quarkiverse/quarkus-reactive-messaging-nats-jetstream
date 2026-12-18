@@ -6,7 +6,6 @@ import java.util.Optional;
 
 import org.jspecify.annotations.NonNull;
 
-import io.quarkiverse.reactive.messaging.nats.jetstream.client.connection.ErrorListener;
 import io.smallrye.config.WithDefault;
 
 public interface ConnectionConfiguration {
@@ -49,10 +48,24 @@ public interface ConnectionConfiguration {
     int maximumReconnects();
 
     /**
-     * The classname for the error listener
+     * Not supported: setting it has no effect apart from a warning at startup. To receive the connection errors of a
+     * datasource, provide an {@code io.nats.client.ErrorListener} CDI bean qualified with
+     * {@code @io.smallrye.common.annotation.Identifier("<datasource>")}, where the default datasource is
+     * {@code default}.
+     *
+     * @deprecated provide an {@code io.nats.client.ErrorListener} bean qualified with the datasource's identifier
      */
+    @Deprecated(forRemoval = true)
     @NonNull
-    Optional<ErrorListener> errorListener();
+    Optional<String> errorListener();
+
+    /**
+     * The maximum time closing the client waits, at shutdown, for in-flight publishes and fetches to finish and for
+     * the connection to drain before it is closed.
+     */
+    @WithDefault("10s")
+    @NonNull
+    Duration drainTimeout();
 
     /**
      * The size in bytes to make buffers for connections
