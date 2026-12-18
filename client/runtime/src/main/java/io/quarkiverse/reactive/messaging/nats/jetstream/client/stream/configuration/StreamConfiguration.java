@@ -9,6 +9,7 @@ import java.util.Set;
 import org.jspecify.annotations.NonNull;
 import org.mapstruct.factory.Mappers;
 
+import io.quarkus.runtime.annotations.ConfigDocIgnore;
 import io.smallrye.config.WithDefault;
 
 /**
@@ -184,6 +185,8 @@ public interface StreamConfiguration {
      *
      * @return the subjects of the stream, empty when it has none.
      */
+    // In configuration, StreamConfigurationProperties maps the subjects property; documented there
+    @ConfigDocIgnore
     @NonNull
     Set<String> subjects();
 
