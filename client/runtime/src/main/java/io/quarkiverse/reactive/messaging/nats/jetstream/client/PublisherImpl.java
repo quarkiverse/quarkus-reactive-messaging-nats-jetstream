@@ -1,5 +1,6 @@
 package io.quarkiverse.reactive.messaging.nats.jetstream.client;
 
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 
@@ -85,7 +86,9 @@ class PublisherImpl implements Publisher {
             @NonNull final String stream,
             @NonNull final String subject) {
         return Uni.createFrom().item(Unchecked.supplier(() -> {
-            final var headers = message.getMetadata(PublishHeaders.class).orElseGet(PublishHeaders::of);
+            // A copy, so that the caller's headers stay unchanged and a republished message gets a fresh message id
+            final var headers = PublishHeaders.of();
+            message.getMetadata(PublishHeaders.class).ifPresent(headers::putAll);
             if (headers.messageId().isEmpty()) {
                 headers.setMessageId(UUID.randomUUID().toString());
             }
@@ -112,20 +115,26 @@ class PublisherImpl implements Publisher {
     }
 
     private <T> @NonNull String subject(@NonNull final Message<T> message, @NonNull final String subject) {
-        // Replier auto-routing: a reply flowing from an incoming channel carries the requestor's advertised reply
-        // subject; it wins over the channel-configured subject (which may only be a prefix).
-        final var replySubject = message.getMetadata(MessageHeaders.class).flatMap(MessageHeaders::replySubject);
-        if (replySubject.isPresent()) {
-            return replySubject.get();
-        }
         final var result = message.getMetadata(PublishHeaders.class)
                 .flatMap(PublishHeaders::subject)
+                .or(() -> replySubject(message, subject))
                 .orElse(subject);
         if (!Subjects.matches(subject, result)) {
             throw new IllegalArgumentException(
                     String.format("Subject %s does not match the subject pattern %s", result, subject));
         }
         return result;
+    }
+
+    /**
+     * A reply to a received request carries the requestor's advertised reply subject. It is used only when the
+     * subject pattern the message is published with covers it, so that a message merely produced from a request (and
+     * carrying its headers) is published to its own subject.
+     */
+    private <T> @NonNull Optional<String> replySubject(@NonNull final Message<T> message, @NonNull final String subject) {
+        return message.getMetadata(MessageHeaders.class)
+                .flatMap(MessageHeaders::replySubject)
+                .filter(replySubject -> Subjects.matches(subject, replySubject));
     }
 
     private <T> @NonNull Uni<Message<T>> acknowledge(final @NonNull Message<T> message) {
