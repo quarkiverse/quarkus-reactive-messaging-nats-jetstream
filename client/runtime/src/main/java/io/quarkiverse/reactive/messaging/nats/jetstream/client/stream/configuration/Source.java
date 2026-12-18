@@ -6,6 +6,8 @@ import java.util.Optional;
 
 import org.jspecify.annotations.NonNull;
 
+import io.smallrye.config.WithDefault;
+
 /**
  * Source Information
  */
@@ -14,7 +16,7 @@ public interface Source {
     /**
      * Get the name of the source. Same as getName()
      *
-     * @return get the source name
+     * @return get the source name. In configuration, it defaults to {@code name}.
      */
     @NonNull
     String sourceName();
@@ -22,7 +24,7 @@ public interface Source {
     /**
      * Get the name of the source. Same as getSourceName()
      *
-     * @return the source name
+     * @return the source name. In configuration, it defaults to {@code source-name}.
      */
     @NonNull
     String name();
@@ -30,8 +32,9 @@ public interface Source {
     /**
      * Get the configured start sequence
      *
-     * @return the start sequence
+     * @return the start sequence, 0 when not configured
      */
+    @WithDefault("0")
     long startSequence();
 
     /**
