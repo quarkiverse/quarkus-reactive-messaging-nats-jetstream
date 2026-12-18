@@ -4,7 +4,7 @@ import org.mapstruct.Mapper;
 import org.mapstruct.Mapping;
 
 @Mapper(uses = OptionalMapper.class)
-interface PlacementMapper {
+public interface PlacementMapper {
 
     PlacementImpl map(io.nats.client.api.Placement source);
 

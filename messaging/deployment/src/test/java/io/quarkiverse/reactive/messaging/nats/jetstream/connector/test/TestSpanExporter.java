@@ -40,6 +40,13 @@ public class TestSpanExporter implements SpanExporter {
                 .collect(Collectors.toList());
     }
 
+    /**
+     * The spans finished so far, for tests that wait for a particular span rather than a number of spans.
+     */
+    public List<SpanData> getFinishedSpanItems() {
+        return spanExporter.getFinishedSpanItems();
+    }
+
     public void assertSpanCount(int spanCount) {
         await().atMost(30, SECONDS).untilAsserted(() -> assertEquals(spanCount, spanExporter.getFinishedSpanItems().size()));
     }

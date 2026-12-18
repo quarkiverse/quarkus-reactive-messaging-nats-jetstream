@@ -29,12 +29,22 @@ public interface RequestReply<Req, Rep> extends EmitterType {
     /** Suffix appended to the channel subject to derive the default reply subject when none is configured. */
     String DEFAULT_REPLY_SUBJECT_SUFFIX = ".replies";
 
+    /**
+     * Default {@code reply.timeout}.
+     *
+     * @deprecated no longer used: the default comes from the {@code reply.timeout} connector attribute declaration on
+     *             {@code JetStreamConnector}. Will be removed in a future major release.
+     */
+    @Deprecated(forRemoval = true)
     Duration DEFAULT_TIMEOUT = Duration.ofMillis(5_000L);
 
     /**
-     * Default {@code reply.inactive-threshold} in milliseconds: how long NATS keeps an idle reply consumer before reclaiming
-     * it.
+     * Default {@code reply.inactive-threshold}: how long NATS keeps an idle reply consumer before reclaiming it.
+     *
+     * @deprecated no longer used: the default comes from the {@code reply.inactive-threshold} connector attribute
+     *             declaration on {@code JetStreamConnector}. Will be removed in a future major release.
      */
+    @Deprecated(forRemoval = true)
     Duration DEFAULT_INACTIVE_THRESHOLD = Duration.ofMillis(60_000L);
 
     /**

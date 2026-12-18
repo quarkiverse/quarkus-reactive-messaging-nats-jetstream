@@ -128,8 +128,8 @@ class JetStreamProcessor {
     /**
      * Discovers the channels under the given prefix ({@code mp.messaging.incoming.} or {@code mp.messaging.outgoing.})
      * whose {@code connector} attribute is this connector. Channels that are only defined at runtime (for example
-     * through environment variables alone) are not visible here; the connector falls back to an unmanaged processor
-     * for those.
+     * through environment variables alone) are not visible here and get no processor bean, so the connector fails
+     * startup with a message naming such a channel (ADR 0001).
      */
     private Set<String> channelNames(String prefix) {
         final var config = ConfigProvider.getConfig();
