@@ -18,7 +18,7 @@ import io.vertx.mutiny.core.Vertx;
 
 /**
  * Creates the JetStream {@link Client} synthetic CDI bean of a datasource. One {@link Client} bean is registered per
- * configured datasource by {@code JetStreamProcessor}, which passes the datasource name as the
+ * configured datasource by {@code NatsClientProcessor} in the client deployment module, which passes the datasource name as the
  * {@value #DATASOURCE_PARAM} parameter and declares every bean resolved here as an injection point.
  */
 public class ClientBeanCreator implements BeanCreator<Client> {
