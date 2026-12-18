@@ -108,10 +108,15 @@ public interface Consumer {
      * @param batchSize the maximum number of messages to receive in each batch
      * @param onFailure handles messages that cannot be delivered; must not be null
      * @return a {@link Multi} emitting {@link Message} instances retrieved from the stream
+     * @throws UnsupportedOperationException unless implemented: a default method, so that implementations written
+     *         before it was added keep compiling
      */
     @NonNull
-    <T> Multi<Message<T>> subscribe(@NonNull String stream, @NonNull String consumer, @NonNull Duration timeout, int batchSize,
-            @NonNull ReceiveFailureHandler onFailure);
+    default <T> Multi<Message<T>> subscribe(@NonNull String stream, @NonNull String consumer, @NonNull Duration timeout,
+            int batchSize, @NonNull ReceiveFailureHandler onFailure) {
+        throw new UnsupportedOperationException("subscribe with a ReceiveFailureHandler is not supported by "
+                + getClass().getName());
+    }
 
     /**
      * Subscribes to a stream and consumer, continuously receiving messages in batches, like
@@ -125,10 +130,15 @@ public interface Consumer {
      * @param clazz the class type of the message payload; must not be null
      * @param onFailure handles messages that cannot be delivered; must not be null
      * @return a {@code Multi} emitting {@code Message} instances of the specified type retrieved from the stream
+     * @throws UnsupportedOperationException unless implemented: a default method, so that implementations written
+     *         before it was added keep compiling
      */
     @NonNull
-    <T> Multi<Message<T>> subscribe(@NonNull String stream, @NonNull String consumer, @NonNull Duration timeout, int batchSize,
-            @NonNull Class<T> clazz, @NonNull ReceiveFailureHandler onFailure);
+    default <T> Multi<Message<T>> subscribe(@NonNull String stream, @NonNull String consumer, @NonNull Duration timeout,
+            int batchSize, @NonNull Class<T> clazz, @NonNull ReceiveFailureHandler onFailure) {
+        throw new UnsupportedOperationException("subscribe with a ReceiveFailureHandler is not supported by "
+                + getClass().getName());
+    }
 
     /**
      * Subscribes to a stream and consumer, continuously receiving messages pushed by the server.
