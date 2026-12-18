@@ -106,7 +106,9 @@ public class RequestReplyImpl<Req, Rep> extends MutinyEmitterImpl<Req> implement
 
     @SuppressWarnings("unchecked")
     private <M extends Message<? extends Req>> M withCorrelationId(final M message, final String correlationId) {
-        final var headers = message.getMetadata(PublishHeaders.class).orElseGet(PublishHeaders::of);
+        // A copy, so that the caller's headers stay unchanged and every request gets its own correlation id
+        final var headers = PublishHeaders.of();
+        message.getMetadata(PublishHeaders.class).ifPresent(headers::putAll);
         headers.setCorrelationId(correlationId);
         headers.setReplySubject(replySubject());
         final var newMetadata = message.getMetadata().with(headers);

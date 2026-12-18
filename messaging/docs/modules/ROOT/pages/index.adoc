@@ -140,7 +140,9 @@ public class OrderService {
 
 === Replier
 
-The replier is a plain `@Incoming`/`@Outgoing` method. The connector reads the reply subject advertised by the requestor (the `message.reply-subject` header) and routes the returned payload there automatically, echoing the correlation id (`message.correlation-id`) so concurrent requestors never receive each other's replies:
+The replier is a plain `@Incoming`/`@Outgoing` method. The connector reads the reply subject advertised by the requestor (the `message.reply-subject` header) and routes the returned payload there automatically, echoing the correlation id (`message.correlation-id`) so concurrent requestors never receive each other's replies.
+
+The reply subject is only used when the `subject` of the replier's outgoing channel covers it, for example `orders.replies`, or a pattern such as `*.replies` for several requestors. Otherwise the result is published to the outgoing channel's own `subject`, so that a method which merely processes a request and forwards its result is not rerouted to the requestor:
 
 ----
 package inbound;
@@ -171,7 +173,8 @@ mp.messaging.incoming.orders-in.consumer=orders-replier
 
 mp.messaging.outgoing.orders-out.connector=quarkus-jetstream
 mp.messaging.outgoing.orders-out.stream=orders
-mp.messaging.outgoing.orders-out.subject=orders
+# Must cover the reply subject advertised by the requestor
+mp.messaging.outgoing.orders-out.subject=orders.replies
 ----
 
 === Requestor channel configuration
