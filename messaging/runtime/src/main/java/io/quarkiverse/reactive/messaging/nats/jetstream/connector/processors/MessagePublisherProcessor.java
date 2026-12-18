@@ -1,6 +1,8 @@
 package io.quarkiverse.reactive.messaging.nats.jetstream.connector.processors;
 
+import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
@@ -23,6 +25,7 @@ public class MessagePublisherProcessor<T> implements MessageProcessor {
     private final ConsumerChannelConfiguration channelConfiguration;
     private final Client client;
     private final AtomicReference<Health> health;
+    private final AtomicInteger consecutiveFailures;
     private volatile boolean stopped;
     private volatile boolean failed;
 
@@ -32,6 +35,7 @@ public class MessagePublisherProcessor<T> implements MessageProcessor {
         this.client = client;
         this.health = new AtomicReference<>(Health.builder().message("Publish processor inactive").healthy(false).build());
         this.stopped = false;
+        this.consecutiveFailures = new AtomicInteger();
     }
 
     @Override
@@ -66,6 +70,7 @@ public class MessagePublisherProcessor<T> implements MessageProcessor {
         return Multi.createFrom().deferred(() -> verifyConsumer().onItem().transformToMulti(consumer -> {
             health.set(new Health(true,
                     String.format("Publish processor healthy for channel: %s", channelConfiguration.name())));
+            consecutiveFailures.set(0);
             return subscribe();
         }))
                 .onItem().invoke(() -> log.debugf("Received message from channel: %s", channelConfiguration.name()))
@@ -80,9 +85,33 @@ public class MessagePublisherProcessor<T> implements MessageProcessor {
                                 String.format("Publish processor unhealthy for channel: %s", channelConfiguration.name())));
                     }
                 })
-                .onFailure().retry().withBackOff(channelConfiguration.getRetryBackoff())
-                .until(failure -> !stopped && !(failure instanceof ChannelFailedException));
+                .onFailure().retry().when(failures -> failures.onItem().transformToUniAndConcatenate(this::retry));
+    }
 
+    /**
+     * Retries after a backoff that doubles with every consecutive failure, starting from {@code retry-backoff} and
+     * capped by {@code retry-max-backoff}. The count of consecutive failures is reset once the subscription is
+     * healthy again, so a channel resumes promptly after each transient failure however many it has had before.
+     */
+    private Uni<Integer> retry(Throwable failure) {
+        if (stopped || failure instanceof ChannelFailedException) {
+            return Uni.createFrom().failure(failure);
+        }
+        final var attempt = consecutiveFailures.getAndIncrement();
+        final var backoff = backoff(attempt);
+        log.debugf("Retrying channel: %s in %s", channelConfiguration.name(), backoff);
+        return Uni.createFrom().item(attempt).onItem().delayIt().by(backoff);
+    }
+
+    private Duration backoff(int attempt) {
+        final var initial = channelConfiguration.getRetryBackoff();
+        final var max = channelConfiguration.getRetryMaxBackoff();
+        try {
+            final var backoff = initial.multipliedBy(1L << Math.min(attempt, 62));
+            return backoff.compareTo(max) < 0 ? backoff : max;
+        } catch (ArithmeticException e) {
+            return max;
+        }
     }
 
     /**
@@ -116,7 +145,7 @@ public class MessagePublisherProcessor<T> implements MessageProcessor {
                 .onItem().transformToMulti(ignored -> Multi.createFrom().empty());
         // the failures stream ends with the messages, so that the merged stream ends with them too
         return Multi.createBy().merging().streams(
-                messages.map(message -> Messages.incoming(message, failureStrategy, failChannel))
+                messages.map(message -> Messages.incoming(message, channelConfiguration.ackMode(), failureStrategy, failChannel))
                         .onTermination().invoke(() -> channelFailure.complete(null)),
                 failures);
     }

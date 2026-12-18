@@ -6,6 +6,11 @@ import io.nats.client.Message;
 import io.nats.client.support.Status;
 import lombok.extern.jbosslog.JBossLog;
 
+/**
+ * The error listener used when no {@link io.nats.client.ErrorListener} bean is qualified with the datasource's
+ * identifier. Connection errors and exceptions are logged at warn level or above, so they are visible with default
+ * logging.
+ */
 @JBossLog
 class ErrorListenerImpl implements ErrorListener {
 
@@ -16,7 +21,7 @@ class ErrorListenerImpl implements ErrorListener {
 
     @Override
     public void exceptionOccurred(io.nats.client.Connection conn, Exception exp) {
-        log.debugf("Caught exception connecting to %s with message: %s", conn.getServers(), exp.getMessage());
+        log.warnf(exp, "Exception occurred on connection to %s: %s", conn.getServers(), exp.getMessage());
     }
 
     @Override
@@ -41,6 +46,6 @@ class ErrorListenerImpl implements ErrorListener {
 
     @Override
     public void pullStatusError(io.nats.client.Connection conn, JetStreamSubscription sub, Status status) {
-        log.debugf("Pull status error with status: %s", status);
+        log.warnf("Pull status error with status: %s", status);
     }
 }

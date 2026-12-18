@@ -509,8 +509,13 @@ At the channel level, `mp.messaging.incoming.[channel-name]` always binds to the
 | mp.messaging.outgoing.[channel-name].stream | The stream to publish messages to | String |
 | mp.messaging.outgoing.[channel-name].subject | The subject, or NATS subject pattern (`*` and `>` wildcards), to publish messages to. A subject set per message through `PublishHeaders` must match the pattern, and the pattern must be covered by a subject of the stream | String |
 | mp.messaging.outgoing.[channel-name].retry-backoff | The retry backoff in milliseconds for retrying failed publishes | Long | 10000
+| mp.messaging.outgoing.[channel-name].max-inflight | The maximum number of messages published concurrently. With `1`, each message is stored before the next is published, so messages are stored in the order they are sent. A higher value allows concurrent publishing, and messages may then be stored out of order | Integer | 1
 | mp.messaging.outgoing.[channel-name].datasource | The name of the datasource (as configured under `quarkus.messaging.nats.data-sources`) to use | String | default
 |======
+
+An outgoing channel reports not ready when a publish fails, and ready again once its stream and subject are verified or a later publish succeeds. A message sent after the application has started shutting down is nacked rather than published.
+
+NOTE: Since 4.0.3, outgoing channels store messages in the order they are sent by default. Earlier versions published up to 256 messages concurrently, so messages could be stored out of order. To trade ordering for throughput, set `max-inflight` above `1`.
 
 .Publisher processor attributes (incoming channels)
 [cols="4",options="header"]
@@ -520,11 +525,17 @@ At the channel level, `mp.messaging.incoming.[channel-name]` always binds to the
 | mp.messaging.incoming.[channel-name].consumer | The name of the pre-configured consumer to bind to (see the "Consumer configuration" section above) | String |
 | mp.messaging.incoming.[channel-name].batch-size | The number of messages pulled per fetch request | Integer | 100
 | mp.messaging.incoming.[channel-name].timeout | The timeout in milliseconds for pulling messages | Long | 1000
-| mp.messaging.incoming.[channel-name].retry-backoff | The retry backoff in milliseconds for retrying the subscription after a failure | Long | 10000
+| mp.messaging.incoming.[channel-name].retry-backoff | The initial retry backoff in milliseconds for retrying the subscription after a failure. The backoff doubles with every consecutive failure, and starts again from this value once the subscription is healthy | Long | 10000
+| mp.messaging.incoming.[channel-name].retry-max-backoff | The maximum retry backoff in milliseconds: however many consecutive failures the subscription has had, it is retried after at most this long | Long | 300000
+| mp.messaging.incoming.[channel-name].ack-mode | How received messages are acknowledged: `sync` completes `ack()` once the server has confirmed the acknowledgement, so a completed acknowledgement means the message will not be redelivered; `async` completes it without waiting for the server (fire-and-forget), saving one round trip per message at the risk of a lost acknowledgement causing a redelivery | String | sync
 | mp.messaging.incoming.[channel-name].payload-type | The class name of the payload type | String |
 | mp.messaging.incoming.[channel-name].failure-strategy | What to do with a message the application nacks: `nak` redelivers it, `term` terminates it, `fail` naks it and fails the channel (see "Failure handling") | String | nak
 | mp.messaging.incoming.[channel-name].datasource | The name of the datasource (as configured under `quarkus.messaging.nats.data-sources`) to use | String | default
 |======
+
+NOTE: Since 4.0.3 acknowledgements are synchronous by default (`ack-mode=sync`), which adds one round trip to the
+server per received message compared with earlier versions. Set `ack-mode=async` on an incoming channel to restore
+the previous fire-and-forget acknowledgements.
 
 === Key/Value Store configuration
 

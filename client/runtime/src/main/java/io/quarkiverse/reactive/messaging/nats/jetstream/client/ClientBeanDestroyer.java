@@ -16,8 +16,11 @@ public class ClientBeanDestroyer implements BeanDestroyer<Client> {
     public void destroy(Client instance, SyntheticCreationalContext<Client> context) {
         try {
             instance.close();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            log.errorf(e, "Interrupted while closing JetStream client");
         } catch (Exception e) {
-            log.error("Could not close JetStream client: " + e.getMessage());
+            log.errorf(e, "Could not close JetStream client: %s", e.getMessage());
         }
     }
 }

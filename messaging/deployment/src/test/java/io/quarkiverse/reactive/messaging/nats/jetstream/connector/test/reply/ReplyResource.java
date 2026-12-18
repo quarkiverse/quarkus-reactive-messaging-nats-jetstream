@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.stream.IntStream;
 
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.inject.Any;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.POST;
@@ -21,6 +22,7 @@ import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.Message;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.Metadata;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.PublishHeaders;
 import io.quarkiverse.reactive.messaging.nats.jetstream.connector.reply.RequestReply;
+import io.quarkiverse.reactive.messaging.nats.jetstream.connector.reply.RequestReplyFactory;
 import io.quarkiverse.reactive.messaging.nats.jetstream.connector.reply.TimeoutException;
 import io.smallrye.mutiny.Uni;
 import io.smallrye.mutiny.infrastructure.Infrastructure;
@@ -87,6 +89,10 @@ public class ReplyResource {
 
     @Inject
     RetryReplierBean retryReplier;
+
+    @Inject
+    @Any
+    RequestReplyFactory requestReplyFactory;
 
     @Inject
     Client client;
@@ -216,6 +222,26 @@ public class ReplyResource {
         final var headers = PublishHeaders.of();
         headers.setCorrelationId(FixedCorrelationIdHandler.ID);
         client.publish(Message.of(new UnreadablePayload(), Metadata.of(headers)), "rr", "reset.replies").await().atMost(BOUND);
+        return Response.ok().build();
+    }
+
+    @POST
+    @Path("/reset/reply")
+    public Response replyReset() {
+        final var headers = PublishHeaders.of();
+        headers.setCorrelationId(FixedCorrelationIdHandler.ID);
+        headers.setPayloadType(String.class);
+        client.publish(Message.of("echo:hello-reset", Metadata.of(headers)), "rr", "reset.replies").await().atMost(BOUND);
+        return Response.ok().build();
+    }
+
+    /**
+     * Closes the request/reply emitters as on application shutdown, which resets their reply subscriptions.
+     */
+    @POST
+    @Path("/reset/close")
+    public Response closeRequestReplies() {
+        requestReplyFactory.close();
         return Response.ok().build();
     }
 

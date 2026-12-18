@@ -22,7 +22,6 @@ import io.quarkiverse.reactive.messaging.nats.jetstream.client.consumer.Consumer
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.consumer.api.Consumer;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.Message;
 import io.quarkiverse.reactive.messaging.nats.jetstream.connector.configuration.ConsumerChannelConfigurationImpl;
-import io.quarkiverse.reactive.messaging.nats.jetstream.connector.configuration.FailureStrategy;
 import io.smallrye.mutiny.Multi;
 import io.smallrye.mutiny.Uni;
 import io.smallrye.mutiny.helpers.test.AssertSubscriber;
@@ -171,7 +170,7 @@ class MessagePublisherProcessorTest {
                 });
         final var configuration = new ConsumerChannelConfigurationImpl("test-in", "test",
                 Optional.of(Duration.ofMillis(10)), Optional.empty(), Optional.of("test-consumer"), Optional.empty(),
-                1, Duration.ofSeconds(1), FailureStrategy.NAK);
+                1, Duration.ofSeconds(1));
         final var client = (Client) Proxy.newProxyInstance(Client.class.getClassLoader(), new Class<?>[] { Client.class },
                 (proxy, method, args) -> {
                     if (method.getName().equals("subscribe")) {

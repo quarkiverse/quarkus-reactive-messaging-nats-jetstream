@@ -143,7 +143,8 @@ public interface Message<T> {
     }
 
     /**
-     * Acknowledges the message.
+     * Acknowledges the message. A received message is acknowledged {@link AcknowledgeMode#SYNC synchronously}: the
+     * returned stage completes once the server has confirmed the acknowledgement.
      *
      * @return a stage completed when the message is acknowledged
      */
@@ -152,10 +153,13 @@ public interface Message<T> {
     }
 
     /**
-     * Acknowledges the message.
+     * Acknowledges the message. A received message is acknowledged as the {@link AcknowledgeMode} of the
+     * acknowledgement metadata says: by default {@link AcknowledgeMode#SYNC synchronously}, the returned stage
+     * completing once the server has confirmed the acknowledgement, or {@link AcknowledgeMode#ASYNC asynchronously},
+     * without waiting for the server.
      *
      * @param metadata the acknowledgement metadata; its {@link ContextMetadata} is the context the returned stage
-     *        completes on
+     *        completes on, and its {@link AcknowledgeMode}, if any, how the message is acknowledged
      * @return a stage completed when the message is acknowledged
      */
     default @NonNull CompletionStage<Void> ack(@NonNull Metadata metadata) {

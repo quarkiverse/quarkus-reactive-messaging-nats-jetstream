@@ -16,6 +16,7 @@ record PublisherChannelConfigurationImpl(
         @NonNull Optional<Duration> retryBackoff,
         @NonNull Optional<String> datasource,
         @NonNull String subject,
+        int maxInflight,
         @NonNull Optional<String> replySubject,
         @NonNull Optional<Duration> replyTimeout,
         @NonNull Optional<Duration> replyInactiveThreshold,
