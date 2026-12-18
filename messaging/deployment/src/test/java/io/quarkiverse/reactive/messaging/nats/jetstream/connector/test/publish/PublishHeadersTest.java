@@ -27,8 +27,8 @@ import io.quarkus.test.QuarkusExtensionTest;
 import io.smallrye.mutiny.Uni;
 
 /**
- * Publishing on an Outgoing channel never changes the headers the application passed in, and the requestor's reply
- * subject only routes a message whose Outgoing channel subject covers it.
+ * Publishing on an Outgoing channel never changes the headers the application passed in. A message carrying the
+ * requestor's reply subject is routed there, unless its Outgoing channel sets reply.route=false.
  */
 public class PublishHeadersTest {
     private static final Duration TIMEOUT = Duration.ofSeconds(30);
@@ -74,7 +74,7 @@ public class PublishHeadersTest {
     }
 
     @Test
-    void requestHeadersAreUnchangedAndTheReplyReachesTheRequestor() {
+    void requestHeadersAreUnchangedAndADefaultReplierReachesTheRequestor() {
         final var headers = PublishHeaders.of();
         headers.put("custom", List.of("value"));
         final var before = new HashMap<>(headers);
@@ -88,7 +88,7 @@ public class PublishHeadersTest {
     }
 
     @Test
-    void aMessageProducedFromARequestIsPublishedToItsChannelSubject() {
+    void aMessageProducedFromARequestIsPublishedToItsChannelSubjectWhenReplyRouteIsOff() {
         final var headers = PublishHeaders.of();
         headers.setReplySubject("ph.orders.replies");
         client.publish(io.quarkiverse.reactive.messaging.nats.jetstream.client.message.Message.of("order",

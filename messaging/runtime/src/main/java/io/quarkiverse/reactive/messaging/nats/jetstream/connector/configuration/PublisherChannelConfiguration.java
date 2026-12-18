@@ -41,6 +41,14 @@ public interface PublisherChannelConfiguration extends ChannelConfiguration {
     Optional<String> replySubject();
 
     /**
+     * @return whether a message carrying the reply subject of an incoming request is published to that reply subject
+     *         instead of {@link #subject()}
+     */
+    default boolean replyRoute() {
+        return true;
+    }
+
+    /**
      * Retrieves the optional reply timeout duration for the publisher channel configuration.
      * The reply timeout determines the maximum time to wait for a reply in a request-reply interaction.
      *

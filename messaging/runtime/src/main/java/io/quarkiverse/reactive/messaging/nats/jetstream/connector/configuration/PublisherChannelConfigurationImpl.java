@@ -18,6 +18,7 @@ record PublisherChannelConfigurationImpl(
         @NonNull String subject,
         int maxInflight,
         @NonNull Optional<String> replySubject,
+        boolean replyRoute,
         @NonNull Optional<Duration> replyTimeout,
         @NonNull Optional<Duration> replyInactiveThreshold,
         @NonNull Optional<Duration> replyIdleHeartbeat,

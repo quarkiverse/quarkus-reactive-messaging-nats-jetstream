@@ -44,7 +44,7 @@ public class PublishHeadersBeans {
         return "reply:" + request;
     }
 
-    /** The same shape, but its outgoing channel subject does not cover the requestor's reply subject. */
+    /** The same shape, but its outgoing channel opts out of reply routing with reply.route=false. */
     @Incoming("ph-forwarder-in")
     @Outgoing("ph-forwarder-out")
     public String forward(String request) {

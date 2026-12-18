@@ -21,8 +21,8 @@ import io.quarkus.test.QuarkusExtensionTest;
 import io.smallrye.mutiny.Uni;
 
 /**
- * Publishing through the {@link Client} never changes the headers the caller passed in, and a received request
- * republished by the caller goes to the subject it is published to, not to the requestor's reply subject.
+ * Publishing through the {@link Client} never changes the headers the caller passed in. A received request
+ * republished by the caller goes to the requestor's reply subject, unless the caller sets a subject explicitly.
  */
 public class PublishHeadersTest {
     private static final Duration TIMEOUT = Duration.ofSeconds(10);
@@ -60,23 +60,26 @@ public class PublishHeadersTest {
     }
 
     @Test
-    void receivedRequestRepublishedGoesToTheGivenSubject() {
-        final var received = receiveRequest("forward", "publish-headers.replies");
+    void receivedRequestRepublishedGoesToTheReplySubject() {
+        final var received = receiveRequest("reply", "publish-headers.replies");
 
-        final var published = client.publish(Message.of("forwarded", received.getMetadata()), STREAM,
-                "publish-headers.forwarded").await().atMost(TIMEOUT);
+        final var published = client.publish(Message.of("replied", received.getMetadata()), STREAM,
+                "publish-headers.requests").await().atMost(TIMEOUT);
 
-        assertThat(storedSubject(published)).isEqualTo("publish-headers.forwarded");
+        assertThat(storedSubject(published)).isEqualTo("publish-headers.replies");
     }
 
     @Test
-    void receivedRequestRepliedToThroughAMatchingSubjectGoesToTheReplySubject() {
-        final var received = receiveRequest("reply", "publish-headers.replies");
+    void subjectSetInPublishHeadersWinsOverTheReplySubject() {
+        final var received = receiveRequest("forward", "publish-headers.replies");
+        final var headers = PublishHeaders.of();
+        headers.setSubject("publish-headers.forwarded");
 
-        final var published = client.publish(Message.of("replied", received.getMetadata()), STREAM, "publish-headers.*")
+        final var published = client.publish(
+                Message.of("forwarded", received.getMetadata().with(headers)), STREAM, "publish-headers.*")
                 .await().atMost(TIMEOUT);
 
-        assertThat(storedSubject(published)).isEqualTo("publish-headers.replies");
+        assertThat(storedSubject(published)).isEqualTo("publish-headers.forwarded");
     }
 
     private Message<String> receiveRequest(String payload, String replySubject) {
