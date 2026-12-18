@@ -70,6 +70,7 @@ interface ConsumerConfigurationMapper {
             builder = builder.backoff(consumerConfiguration.backoff().get().toArray(new Duration[0]));
         }
         builder = consumerConfiguration.pauseUntil().map(builder::pauseUntil).orElse(builder);
+        builder = builder.headersOnly(consumerConfiguration.headersOnly());
         builder = consumerConfiguration.pullOptions().flatMap(PullOptions::maxWaiting).map(builder::maxPullWaiting)
                 .orElse(builder);
         builder = consumerConfiguration.pullOptions().flatMap(PullOptions::maxExpires).map(builder::maxExpires).orElse(builder);
