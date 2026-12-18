@@ -1,10 +1,13 @@
 package io.quarkiverse.reactive.messaging.nats.jetstream.client;
 
 import java.time.ZonedDateTime;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.concurrent.ExecutorService;
 
 import org.jspecify.annotations.NonNull;
 
+import io.nats.client.api.ConsumerInfo;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.connection.NativeConnection;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.consumer.ConsumerManagement;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.consumer.ConsumerManagementException;
@@ -24,9 +27,13 @@ class ConsumerManagementImpl implements ConsumerManagement {
 
     @Override
     public @NonNull Uni<Consumer> addIfAbsent(@NonNull final ConsumerConfiguration configuration) {
-        return consumer(configuration.name())
+        return consumerInfo(configuration.name())
+                .onItem().ifNotNull().invoke(existing -> warnIfDifferent(configuration, existing.getConsumerConfiguration()))
+                .onItem().ifNotNull().transform(Consumer::of)
                 .onItem().ifNull().switchTo(() -> createConsumer(configuration))
-                .onFailure().transform(ConsumerManagementException::new);
+                .onFailure().transform(ConsumerManagementException::new)
+                .runSubscriptionOn(threadPool())
+                .emitOn(this::runOnContext);
     }
 
     @Override
@@ -73,17 +80,7 @@ class ConsumerManagementImpl implements ConsumerManagement {
 
     @Override
     public @NonNull Uni<Consumer> consumer(@NonNull final String consumer) {
-        return jetStreamManagement()
-                .chain(jetStreamManagement -> Uni.createFrom()
-                        .item(Unchecked.supplier(() -> jetStreamManagement.getConsumerNames(stream)))
-                        .chain(consumerNames -> {
-                            if (consumerNames.contains(consumer)) {
-                                return Uni.createFrom()
-                                        .item(Unchecked.supplier(() -> jetStreamManagement.getConsumerInfo(stream, consumer)));
-                            } else {
-                                return Uni.createFrom().nullItem();
-                            }
-                        }))
+        return consumerInfo(consumer)
                 .onItem().ifNotNull().transform(Consumer::of)
                 .onFailure().transform(ConsumerManagementException::new)
                 .runSubscriptionOn(threadPool())
@@ -95,7 +92,9 @@ class ConsumerManagementImpl implements ConsumerManagement {
                 .chain(jetStreamManagement -> Uni.createFrom()
                         .item(Unchecked.supplier(() -> jetStreamManagement.getConsumerNames(stream))))
                 .onItem().transformToMulti(consumers -> Multi.createFrom().items(consumers.stream()))
-                .onItem().transformToUniAndMerge(this::consumer)
+                .onItem().transformToUniAndMerge(this::consumerInfo)
+                .select().where(Objects::nonNull)
+                .onItem().transform(Consumer::of)
                 .onFailure().transform(ConsumerManagementException::new)
                 .runSubscriptionOn(threadPool())
                 .emitOn(this::runOnContext);
@@ -112,9 +111,36 @@ class ConsumerManagementImpl implements ConsumerManagement {
                 .chain(jetStreamManagement -> Uni.createFrom()
                         .item(Unchecked.supplier(
                                 () -> jetStreamManagement.createConsumer(stream, ConsumerConfiguration.of(configuration)))))
-                .map(Consumer::of)
-                .runSubscriptionOn(threadPool())
-                .emitOn(this::runOnContext);
+                .map(Consumer::of);
+    }
+
+    /**
+     * Looks the consumer up by name, without leaving the calling thread, emitting null when it does not exist.
+     */
+    @NonNull
+    Uni<ConsumerInfo> consumerInfo(@NonNull final String consumer) {
+        return jetStreamManagement()
+                .chain(jetStreamManagement -> Uni.createFrom()
+                        .item(Unchecked.supplier(() -> jetStreamManagement.getConsumerInfo(stream, consumer))))
+                .onFailure(ConfigurationDrift::isConsumerNotFound).recoverWithNull();
+    }
+
+    private void warnIfDifferent(@NonNull final ConsumerConfiguration configuration,
+            final io.nats.client.api.@NonNull ConsumerConfiguration actual) {
+        final var expected = ConsumerConfiguration.of(configuration);
+        ConfigurationDrift.of(String.format("Consumer %s of stream %s", configuration.name(), stream))
+                .compare("filter-subjects", expected.getFilterSubjects(), actual.getFilterSubjects())
+                .compare("deliver-policy", expected.getDeliverPolicy(), actual.getDeliverPolicy())
+                .compare("replay-policy", expected.getReplayPolicy(), actual.getReplayPolicy())
+                .compare("description", configuration.description(), actual.getDescription())
+                .compare("acknowledge-wait", configuration.acknowledgeWait(), actual.getAckWait())
+                .compare("max-deliver", configuration.maxDeliver(), actual.getMaxDeliver())
+                .compare("max-acknowledge-pending", configuration.maxAcknowledgePending(), actual.getMaxAckPending())
+                .compare("inactive-threshold", configuration.inactiveThreshold(), actual.getInactiveThreshold())
+                .compare("backoff", configuration.backoff(), actual.getBackoff())
+                .compare("deliver-subject", Optional.ofNullable(expected.getDeliverSubject()), actual.getDeliverSubject())
+                .compare("deliver-group", Optional.ofNullable(expected.getDeliverGroup()), actual.getDeliverGroup())
+                .warnIfDifferent();
     }
 
     private @NonNull NativeConnection connection() {
