@@ -60,6 +60,22 @@ final class ClientThreadPool implements AutoCloseable {
         return executor;
     }
 
+    /**
+     * Stops accepting new tasks and waits, at most the given time, for the tasks already submitted to finish, without
+     * interrupting them.
+     *
+     * @return {@code true} if every task finished in time
+     */
+    boolean drain(@NonNull Duration timeout) {
+        executor.shutdown();
+        try {
+            return executor.awaitTermination(timeout.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
     @Override
     public void close() {
         executor.shutdown();

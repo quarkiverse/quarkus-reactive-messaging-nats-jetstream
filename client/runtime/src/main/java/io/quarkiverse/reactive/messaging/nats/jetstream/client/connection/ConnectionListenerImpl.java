@@ -4,6 +4,10 @@ import org.jboss.logging.Logger;
 
 import io.nats.client.Connection;
 
+/**
+ * Logs connection events. jnats calls the four-argument {@code connectionEvent}, whose default implementation calls the
+ * deprecated two-argument one; that one is only overridden for callers using it directly, so each event is logged once.
+ */
 class ConnectionListenerImpl implements ConnectionListener {
     private final static Logger log = Logger.getLogger(ConnectionListenerImpl.class);
 
@@ -39,7 +43,5 @@ class ConnectionListenerImpl implements ConnectionListener {
                     conn.getConnectedUrl(), time, uriDetails);
             default -> log.debugf("Connection event: %s", type);
         }
-
-        this.connectionEvent(conn, type);
     }
 }
