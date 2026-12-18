@@ -82,6 +82,8 @@ public interface Consumer {
     /**
      * Subscribes to a stream using the specified consumer, continuously receiving messages in batches.
      * This method supports deserialization of message payloads into the specified class type.
+     * When the consumer has an idle heartbeat and its heartbeats are missed, the {@code Multi} fails with a
+     * {@link SubscriptionException} caused by a {@link HeartbeatAlarmException}.
      *
      * @param stream the name of the stream to subscribe to; must not be null
      * @param consumer the name of the consumer associated with the subscription; must not be null
@@ -96,6 +98,8 @@ public interface Consumer {
 
     /**
      * Subscribes to a stream and consumer, continuously receiving messages pushed by the server.
+     * When the consumer has an idle heartbeat and its heartbeats are missed, the {@code Multi} fails with a
+     * {@link SubscriptionException} caused by a {@link HeartbeatAlarmException}.
      *
      * @param stream the name of the stream to subscribe to; must not be null
      * @param consumer the name of the consumer associated with the subscription; must not be null
