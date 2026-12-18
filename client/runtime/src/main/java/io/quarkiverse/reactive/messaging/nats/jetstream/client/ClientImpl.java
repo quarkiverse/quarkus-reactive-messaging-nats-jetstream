@@ -38,13 +38,14 @@ class ClientImpl implements Client {
             @NonNull ClientThreadPool threadPool,
             @NonNull ConnectionExecutor connectionExecutor,
             @NonNull TracerFactory tracerFactory,
-            @NonNull Serializer serializer) {
+            @NonNull Serializer serializer,
+            @NonNull PayloadTypes payloadTypes) {
         this.connection = connection;
         this.context = context;
         this.threadPool = threadPool;
         this.connectionExecutor = connectionExecutor;
         this.publisher = new PublisherImpl(connection, context, serializer, tracerFactory);
-        this.consumer = new ConsumerImpl(connection, context, serializer, tracerFactory);
+        this.consumer = new ConsumerImpl(connection, context, serializer, payloadTypes, tracerFactory);
         this.streamManagement = new StreamManagementImpl(connection, context);
         this.keyValueManagement = new KeyValueManagementImpl(connection, context);
         this.objectStoreManagement = new ObjectStoreManagementImpl(connection, context);
