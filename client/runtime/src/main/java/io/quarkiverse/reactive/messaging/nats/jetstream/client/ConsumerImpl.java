@@ -146,10 +146,12 @@ class ConsumerImpl implements Consumer {
             @NonNull final Deserializer<T> deserializer) {
         final var executorService = Executors.newSingleThreadExecutor(ConsumerWorkerThread::new);
         final var consumerManagement = new ConsumerManagementImpl(stream, connection, context);
-        final var messages = Uni.combine().all().unis(jetStream(), consumerManagement.consumer(consumer))
+        // the lookup does not hop to the client's context, so binding the subscription stays off the event loop
+        final var messages = Uni.combine().all().unis(jetStream(), consumerManagement.consumerInfo(consumer))
                 .asTuple()
                 .onItem()
-                .transformToMulti(tuple -> subscribe(stream, consumer, tuple.getItem1(), tuple.getItem2().configuration()));
+                .transformToMulti(tuple -> subscribe(stream, consumer, tuple.getItem1(),
+                        ConsumerConfiguration.of(tuple.getItem2().getConsumerConfiguration())));
         return receive(messages, processTracer, deserializer)
                 .runSubscriptionOn(executorService)
                 .emitOn(this::runOnContext)
