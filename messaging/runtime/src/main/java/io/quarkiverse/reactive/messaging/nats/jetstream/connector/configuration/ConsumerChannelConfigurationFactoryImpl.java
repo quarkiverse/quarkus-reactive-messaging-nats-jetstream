@@ -1,6 +1,7 @@
 package io.quarkiverse.reactive.messaging.nats.jetstream.connector.configuration;
 
 import java.time.Duration;
+import java.util.Optional;
 
 import jakarta.enterprise.context.ApplicationScoped;
 
@@ -15,18 +16,33 @@ public class ConsumerChannelConfigurationFactoryImpl implements ConsumerChannelC
     @Override
     public @NonNull ConsumerChannelConfiguration create(@NonNull Config config) {
         final var channelConfig = new JetStreamConnectorIncomingConfiguration(config);
+        final var channel = channelConfig.getChannel();
+        final var stream = channelConfig.getStream()
+                .orElseThrow(() -> new IllegalArgumentException(
+                        String.format("Missing stream for channel: %s", channel)));
+        final var consumer = channelConfig.getConsumer()
+                .orElseThrow(() -> new IllegalArgumentException(String.format(
+                        "Missing consumer for channel: %s. Set mp.messaging.incoming.%s.consumer to the name of a pull consumer on stream %s",
+                        channel, baseChannelName(channel), stream)));
         return ConsumerChannelConfigurationImpl.builder()
-                .name(channelConfig.getChannel())
-                .stream(channelConfig.getStream()
-                        .orElseThrow(() -> new IllegalArgumentException(
-                                String.format("Missing stream for channel: %s", channelConfig.getChannel()))))
+                .name(channel)
+                .stream(stream)
                 .retryBackoff(channelConfig.getRetryBackoff().map(Duration::ofMillis))
                 .datasource(channelConfig.getDatasource())
-                .consumer(channelConfig.getConsumer())
+                .consumer(Optional.of(consumer))
                 .batchSize(channelConfig.getBatchSize())
                 .timeout(Duration.ofMillis(channelConfig.getTimeout()))
                 .payloadType(channelConfig.getPayloadType().map(this::loadClass))
                 .build();
+    }
+
+    /**
+     * The configured name of a channel: a channel using the {@code concurrency} attribute is asked for as
+     * {@code channel$index}.
+     */
+    private static String baseChannelName(String channel) {
+        final int separator = channel.lastIndexOf('$');
+        return separator > 0 ? channel.substring(0, separator) : channel;
     }
 
     @SuppressWarnings("unchecked")
