@@ -105,7 +105,7 @@ public class RequestReplyImpl<Req, Rep> extends MutinyEmitterImpl<Req> implement
     }
 
     private Duration timeout() {
-        final var timeout = channelConfiguration.replyTimeout().orElse(DEFAULT_TIMEOUT);
+        final var timeout = channelConfiguration.replyTimeout().orElseThrow();
         if (timeout.isNegative() || timeout.isZero()) {
             throw new IllegalArgumentException(
                     "reply.timeout must be a positive number of milliseconds for channel '" + channelConfiguration.name()
@@ -115,7 +115,7 @@ public class RequestReplyImpl<Req, Rep> extends MutinyEmitterImpl<Req> implement
     }
 
     private Duration inactiveThreshold() {
-        final var inactiveThreshold = channelConfiguration.replyInactiveThreshold().orElse(DEFAULT_INACTIVE_THRESHOLD);
+        final var inactiveThreshold = channelConfiguration.replyInactiveThreshold().orElseThrow();
         if (inactiveThreshold.isNegative()) {
             throw new IllegalArgumentException(
                     "reply.inactive-threshold must not be negative for channel '" + channelConfiguration.name() + "'");

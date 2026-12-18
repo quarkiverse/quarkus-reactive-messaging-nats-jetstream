@@ -77,7 +77,7 @@ This is a multi-module Maven project containing two Quarkus extensions:
 - Uses factory pattern to create processor instances
 
 **Message Processors**:
-- **MessagePublisherProcessor**: Handles incoming messages from NATS JetStream (pull or push consumers)
+- **MessagePublisherProcessor**: Handles incoming messages from NATS JetStream; **Incoming channels** always bind to their consumer as pull
 - **MessageSubscriberProcessor**: Handles outgoing messages to NATS JetStream
 - Located in `messaging/runtime/src/main/java/.../processors/`
 - Each processor tracks its own health status
@@ -91,17 +91,16 @@ This is a multi-module Maven project containing two Quarkus extensions:
 - **store/**: Key/Value store support
 - **tracing/**: OpenTelemetry integration for distributed tracing
 
-**Configuration** (`client/runtime/src/main/java/.../client/runtime/configuration/` for datasources, `messaging/runtime/src/main/java/.../connector/configuration/` for channels):
-- **mapper/**: Maps between Quarkus configuration and NATS JetStream API objects
-- Handles both stream and consumer configuration (pull and push)
-- Supports Key/Value store configuration
+**Configuration** (`client/runtime/src/main/java/.../client/configuration/` for datasources, `messaging/runtime/src/main/java/.../connector/configuration/` for channels):
+- `*Mapper` classes (MapStruct) map between Quarkus configuration and NATS JetStream API objects
+- Handles stream, consumer (pull and push options), key-value store and object store configuration
 
 ### Message Flow
 
-**Incoming (Pull/Push Consumer → Application)**:
+**Incoming (Pull Consumer → Application)**:
 1. `JetStreamConnector.getPublisher()` called by SmallRye Reactive Messaging
 2. Factory creates appropriate `MessagePublisherProcessor`
-3. Processor subscribes to NATS JetStream consumer
+3. Processor binds to the configured NATS JetStream consumer as a pull consumer and fetches messages
 4. Messages flow to application via Reactive Streams `Publisher`
 
 **Outgoing (Application → JetStream Stream)**:
@@ -114,8 +113,10 @@ This is a multi-module Maven project containing two Quarkus extensions:
 
 1. **Connection-level**: `quarkus.messaging.nats.connection.*` - Defines NATS server connection
 2. **Stream-level**: `quarkus.messaging.nats.streams.[stream-name].*` - Defines JetStream streams
-3. **Consumer-level**: `quarkus.messaging.nats.streams.[stream-name].pull-consumers.[consumer-name].*` or `push-consumers.[consumer-name].*`
+3. **Consumer-level**: `quarkus.messaging.nats.consumers.[consumer-name].*` - A flat map; each consumer names its `stream`. `pull-options.*` and `push-options.*` are nested groups, but an **Incoming channel** always binds to its consumer as pull (`push-options` only apply to consumers used through the `Client` API, such as the request/reply consumer)
 4. **Channel-level**: `mp.messaging.incoming.[channel].*` or `mp.messaging.outgoing.[channel].*` - Maps channels to streams/consumers/subjects
+
+Named datasources repeat levels 1-3 under `quarkus.messaging.nats.data-sources.[datasource-name].*`; a channel selects one with its `datasource` attribute.
 
 ## Key Development Notes
 
@@ -152,7 +153,7 @@ The build uses several annotation processors:
 
 **Incoming channels** require:
 - `stream`: The JetStream stream name
-- `consumer`: The consumer name (must be pre-configured or auto-configured)
+- `consumer`: The consumer name, configured under `quarkus.messaging.nats.consumers` or already present on the server; the channel binds to it as a pull consumer
 
 **Outgoing channels** require:
 - `stream`: The JetStream stream name
