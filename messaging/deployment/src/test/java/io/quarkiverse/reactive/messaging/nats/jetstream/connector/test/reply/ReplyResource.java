@@ -2,9 +2,12 @@ package io.quarkiverse.reactive.messaging.nats.jetstream.connector.test.reply;
 
 import java.time.Duration;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.stream.IntStream;
 
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.inject.Any;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.POST;
@@ -19,7 +22,10 @@ import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.Message;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.Metadata;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.PublishHeaders;
 import io.quarkiverse.reactive.messaging.nats.jetstream.connector.reply.RequestReply;
+import io.quarkiverse.reactive.messaging.nats.jetstream.connector.reply.RequestReplyFactory;
 import io.quarkiverse.reactive.messaging.nats.jetstream.connector.reply.TimeoutException;
+import io.smallrye.mutiny.Uni;
+import io.smallrye.mutiny.infrastructure.Infrastructure;
 
 @ApplicationScoped
 @Path("/rr")
@@ -56,6 +62,37 @@ public class ReplyResource {
     @Inject
     @Channel("requests-missing")
     RequestReply<String, String> requestorMissing;
+
+    @Inject
+    @Channel("requests.dotted")
+    RequestReply<String, String> requestorDotted;
+
+    @Inject
+    @Channel("requests-reactive")
+    RequestReply<String, String> requestorReactive;
+
+    @Inject
+    @Channel("requests-concurrent")
+    RequestReply<String, String> requestorConcurrent;
+
+    @Inject
+    @Channel("requests-lazy")
+    RequestReply<String, String> requestorLazy;
+
+    @Inject
+    @Channel("requests-retry")
+    RequestReply<String, String> requestorRetry;
+
+    @Inject
+    @Channel("requests-reset")
+    RequestReply<String, String> requestorReset;
+
+    @Inject
+    RetryReplierBean retryReplier;
+
+    @Inject
+    @Any
+    RequestReplyFactory requestReplyFactory;
 
     @Inject
     Client client;
@@ -102,6 +139,120 @@ public class ReplyResource {
         return invoke(requestorFh, value);
     }
 
+    @POST
+    @Path("/dotted/{value}")
+    public Object dotted(@PathParam("value") final String value) {
+        return invoke(requestorDotted, value);
+    }
+
+    /**
+     * Returns a {@link Uni}, so the endpoint and the first request of its requestor run on the event loop.
+     */
+    @POST
+    @Path("/reactive/{value}")
+    public Uni<String> reactive(@PathParam("value") final String value) {
+        return requestorReactive.request(value);
+    }
+
+    /**
+     * Sends concurrent first requests and returns the replies together with the number of reply consumers created.
+     */
+    @POST
+    @Path("/concurrent/{count}")
+    public Map<String, Object> concurrent(@PathParam("count") final int count) {
+        final var requests = IntStream.range(0, count)
+                .mapToObj(i -> requestorConcurrent.request("c" + i)
+                        .runSubscriptionOn(Infrastructure.getDefaultWorkerPool()))
+                .toList();
+        final List<String> replies = Uni.join().all(requests).andFailFast().await().atMost(BOUND);
+        final var body = new LinkedHashMap<String, Object>();
+        body.put("replies", replies.size());
+        body.put("consumers", replyConsumers("rr-reply-requests-concurrent"));
+        return body;
+    }
+
+    /**
+     * Creates a request that is never subscribed to and returns the number of pending replies afterwards.
+     */
+    @POST
+    @Path("/unsubscribed")
+    public int unsubscribed() {
+        requestorLazy.request("never-sent");
+        return requestorLazy.getPendingReplies().size();
+    }
+
+    @GET
+    @Path("/pending-modifiable")
+    public boolean pendingModifiable() {
+        try {
+            requestorLazy.getPendingReplies().clear();
+            return true;
+        } catch (UnsupportedOperationException e) {
+            return false;
+        }
+    }
+
+    @POST
+    @Path("/retry/{value}")
+    public Object retry(@PathParam("value") final String value) {
+        try {
+            return requestorRetry.request(value)
+                    .onFailure(TimeoutException.class).retry().atMost(1)
+                    .await().atMost(BOUND);
+        } catch (RuntimeException e) {
+            return Response.serverError().entity(e.getClass().getSimpleName() + ": " + e.getMessage()).build();
+        }
+    }
+
+    @GET
+    @Path("/retry/correlation-ids")
+    public List<String> retryCorrelationIds() {
+        return retryReplier.correlationIds();
+    }
+
+    @POST
+    @Path("/reset")
+    public Object reset() {
+        return invoke(requestorReset, "hello-reset");
+    }
+
+    @POST
+    @Path("/reset/break")
+    public Response breakReset() {
+        final var headers = PublishHeaders.of();
+        headers.setCorrelationId(FixedCorrelationIdHandler.ID);
+        client.publish(Message.of(new UnreadablePayload(), Metadata.of(headers)), "rr", "reset.replies").await().atMost(BOUND);
+        return Response.ok().build();
+    }
+
+    @POST
+    @Path("/reset/reply")
+    public Response replyReset() {
+        final var headers = PublishHeaders.of();
+        headers.setCorrelationId(FixedCorrelationIdHandler.ID);
+        headers.setPayloadType(String.class);
+        client.publish(Message.of("echo:hello-reset", Metadata.of(headers)), "rr", "reset.replies").await().atMost(BOUND);
+        return Response.ok().build();
+    }
+
+    /**
+     * Closes the request/reply emitters as on application shutdown, which resets their reply subscriptions.
+     */
+    @POST
+    @Path("/reset/close")
+    public Response closeRequestReplies() {
+        requestReplyFactory.close();
+        return Response.ok().build();
+    }
+
+    @GET
+    @Path("/reply-consumers/{prefix}")
+    public long replyConsumers(@PathParam("prefix") final String prefix) {
+        return client.consumerManagement("rr").consumers()
+                .filter(consumer -> consumer.name().startsWith(prefix))
+                .collect().asList().await().atMost(BOUND).size();
+    }
+
     @GET
     @Path("/pending")
     public Map<String, Integer> pending() {
@@ -111,6 +262,7 @@ public class ReplyResource {
         map.put("slow", requestorSlow.getPendingReplies().size());
         map.put("fh", requestorFh.getPendingReplies().size());
         map.put("missing", requestorMissing.getPendingReplies().size());
+        map.put("reset", requestorReset.getPendingReplies().size());
         return map;
     }
 

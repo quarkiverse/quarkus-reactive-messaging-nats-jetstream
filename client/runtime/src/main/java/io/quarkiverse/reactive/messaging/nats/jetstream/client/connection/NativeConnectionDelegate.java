@@ -257,7 +257,7 @@ record NativeConnectionDelegate(io.nats.client.Connection delegate) implements N
 
     @Override
     public @NonNull JetStreamManagement jetStreamManagement(@Nullable JetStreamOptions options) throws IOException {
-        return delegate.jetStreamManagement();
+        return delegate.jetStreamManagement(options);
     }
 
     @Override
@@ -277,7 +277,7 @@ record NativeConnectionDelegate(io.nats.client.Connection delegate) implements N
 
     @Override
     public @NonNull KeyValueManagement keyValueManagement(@Nullable KeyValueOptions options) throws IOException {
-        return delegate.keyValueManagement();
+        return delegate.keyValueManagement(options);
     }
 
     @Override
@@ -308,6 +308,6 @@ record NativeConnectionDelegate(io.nats.client.Connection delegate) implements N
 
     @Override
     public long outgoingPendingBytes() {
-        return delegate.outgoingPendingMessageCount();
+        return delegate.outgoingPendingBytes();
     }
 }

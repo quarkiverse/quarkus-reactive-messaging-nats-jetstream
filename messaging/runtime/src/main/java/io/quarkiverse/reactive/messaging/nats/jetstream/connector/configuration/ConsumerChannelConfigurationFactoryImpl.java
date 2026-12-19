@@ -1,12 +1,15 @@
 package io.quarkiverse.reactive.messaging.nats.jetstream.connector.configuration;
 
 import java.time.Duration;
+import java.util.Locale;
+import java.util.Optional;
 
 import jakarta.enterprise.context.ApplicationScoped;
 
 import org.eclipse.microprofile.config.Config;
 import org.jspecify.annotations.NonNull;
 
+import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.AcknowledgeMode;
 import io.quarkiverse.reactive.messaging.nats.jetstream.connector.JetStreamConnectorIncomingConfiguration;
 
 @ApplicationScoped
@@ -15,18 +18,36 @@ public class ConsumerChannelConfigurationFactoryImpl implements ConsumerChannelC
     @Override
     public @NonNull ConsumerChannelConfiguration create(@NonNull Config config) {
         final var channelConfig = new JetStreamConnectorIncomingConfiguration(config);
+        final var channel = channelConfig.getChannel();
+        final var stream = channelConfig.getStream()
+                .orElseThrow(() -> new IllegalArgumentException(
+                        String.format("Missing stream for channel: %s", channel)));
+        final var consumer = channelConfig.getConsumer()
+                .orElseThrow(() -> new IllegalArgumentException(String.format(
+                        "Missing consumer for channel: %s. Set mp.messaging.incoming.%s.consumer to the name of a pull consumer on stream %s",
+                        channel, ChannelNames.configured(channel), stream)));
         return ConsumerChannelConfigurationImpl.builder()
-                .name(channelConfig.getChannel())
-                .stream(channelConfig.getStream()
-                        .orElseThrow(() -> new IllegalArgumentException(
-                                String.format("Missing stream for channel: %s", channelConfig.getChannel()))))
+                .name(channel)
+                .stream(stream)
                 .retryBackoff(channelConfig.getRetryBackoff().map(Duration::ofMillis))
                 .datasource(channelConfig.getDatasource())
-                .consumer(channelConfig.getConsumer())
+                .consumer(Optional.of(consumer))
                 .batchSize(channelConfig.getBatchSize())
                 .timeout(Duration.ofMillis(channelConfig.getTimeout()))
                 .payloadType(channelConfig.getPayloadType().map(this::loadClass))
+                .retryMaxBackoff(Optional.of(Duration.ofMillis(channelConfig.getRetryMaxBackoff())))
+                .ackMode(ackMode(channel, channelConfig.getAckMode()))
+                .failureStrategy(FailureStrategy.of(channelConfig.getFailureStrategy(), channel))
                 .build();
+    }
+
+    private static AcknowledgeMode ackMode(String channel, String ackMode) {
+        try {
+            return AcknowledgeMode.valueOf(ackMode.trim().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException(String.format(
+                    "Invalid ack-mode '%s' for channel: %s, expected 'sync' or 'async'", ackMode, channel), e);
+        }
     }
 
     @SuppressWarnings("unchecked")

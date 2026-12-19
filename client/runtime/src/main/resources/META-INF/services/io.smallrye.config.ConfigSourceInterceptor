@@ -1,1 +1,2 @@
 io.quarkiverse.reactive.messaging.nats.jetstream.client.configuration.JetStreamDefaultDatasourceAliasInterceptor
+io.quarkiverse.reactive.messaging.nats.jetstream.client.configuration.JetStreamConfigurationDefaultsInterceptor

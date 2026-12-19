@@ -1,16 +1,21 @@
 package io.quarkiverse.reactive.messaging.nats.jetstream.client;
 
 import java.time.Duration;
+import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
+import java.util.Optional;
 import java.util.concurrent.ExecutorService;
 
 import org.jspecify.annotations.NonNull;
 
 import io.nats.client.MessageTtl;
+import io.nats.client.api.KeyValueOperation;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.connection.NativeConnection;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.store.KeyValue;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.store.KeyValueException;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.store.NativeKeyValue;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.store.api.KeyValueEntry;
+import io.quarkiverse.reactive.messaging.nats.jetstream.client.store.api.KeyValueEntryImpl;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.store.api.KeyValueStatus;
 import io.smallrye.mutiny.Multi;
 import io.smallrye.mutiny.Uni;
@@ -53,7 +58,7 @@ class KeyValueImpl implements KeyValue {
     public @NonNull Uni<KeyValueEntry> put(@NonNull String key, byte[] value) {
         return keyValue(bucketName)
                 .chain(keyValue -> Uni.createFrom().item(Unchecked.supplier(() -> keyValue.put(key, value))))
-                .chain(revision -> get(key, revision))
+                .map(revision -> written(key, value, revision))
                 .onFailure().transform(KeyValueException::new)
                 .runSubscriptionOn(threadPool())
                 .emitOn(this::runOnContext);
@@ -63,7 +68,7 @@ class KeyValueImpl implements KeyValue {
     public @NonNull Uni<KeyValueEntry> create(@NonNull String key, byte[] value) {
         return keyValue(bucketName)
                 .chain(keyValue -> Uni.createFrom().item(Unchecked.supplier(() -> keyValue.create(key, value))))
-                .chain(revision -> get(key, revision))
+                .map(revision -> written(key, value, revision))
                 .onFailure().transform(KeyValueException::new)
                 .runSubscriptionOn(threadPool())
                 .emitOn(this::runOnContext);
@@ -74,7 +79,7 @@ class KeyValueImpl implements KeyValue {
         return keyValue(bucketName)
                 .chain(keyValue -> Uni.createFrom()
                         .item(Unchecked.supplier(() -> keyValue.create(key, value, messageTtl(ttl)))))
-                .chain(revision -> get(key, revision))
+                .map(revision -> written(key, value, revision))
                 .onFailure().transform(KeyValueException::new)
                 .runSubscriptionOn(threadPool())
                 .emitOn(this::runOnContext);
@@ -163,6 +168,23 @@ class KeyValueImpl implements KeyValue {
                 .onFailure().transform(KeyValueException::new)
                 .runSubscriptionOn(threadPool())
                 .emitOn(this::runOnContext);
+    }
+
+    /**
+     * Builds the entry of a write from its result, since reading it back races with any write that follows: with a
+     * history of one, the next write to the key removes the revision just written.
+     */
+    private @NonNull KeyValueEntry written(@NonNull String key, byte[] value, long revision) {
+        return KeyValueEntryImpl.builder()
+                .bucket(bucketName)
+                .key(key)
+                .value(Optional.ofNullable(value))
+                .dataLength(value != null ? value.length : 0)
+                .created(ZonedDateTime.now(ZoneOffset.UTC))
+                .revision(revision)
+                .delta(0)
+                .operation(KeyValueOperation.PUT)
+                .build();
     }
 
     /**

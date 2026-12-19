@@ -12,4 +12,8 @@ interface ConsumerSourceMapper {
     @Mapping(target = "deliverSubject", expression = "java(value.deliverSubject())")
     ConsumerSourceImpl to(ConsumerSource value);
 
+    default io.nats.client.api.ConsumerSource map(ConsumerSource value) {
+        return value == null ? null : new io.nats.client.api.ConsumerSource(value.name(), value.deliverSubject());
+    }
+
 }

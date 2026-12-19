@@ -11,6 +11,9 @@ import org.jspecify.annotations.NonNull;
 import io.smallrye.config.WithDefault;
 
 public interface ConnectionConfiguration {
+    /** The drain timeout used when none is configured. */
+    Duration DEFAULT_DRAIN_TIMEOUT = Duration.ofSeconds(10);
+
     /**
      * A list of URI's nats://{host}:{port} to use for establishing the initial connection to the NATS cluster.
      *
@@ -52,18 +55,18 @@ public interface ConnectionConfiguration {
     Optional<Duration> timeout();
 
     /**
-     * The maximum number of maximumReconnects to attempt to re-connect to NATS.
-     * If -1 means unlimited.
+     * The maximum number of reconnect attempts after the connection to NATS is lost.
+     * -1 means unlimited.
      *
-     * @return the maximum number of maximumReconnects
+     * @return the maximum number of reconnect attempts
      */
     @WithDefault("-1")
     int maximumReconnects();
 
     /**
-     * The implementation of the ErrorListener interface
+     * The listener receiving the errors of the connection. When empty, errors are logged.
      *
-     * @return The implementation of the ErrorListener interface
+     * @return the error listener
      */
     @NonNull
     Optional<ErrorListener> errorListener();
@@ -116,5 +119,15 @@ public interface ConnectionConfiguration {
      */
     @NonNull
     Optional<String> inboxPrefix();
+
+    /**
+     * The maximum time closing the client waits for in-flight work to finish and for the connection to drain before
+     * it is closed. Defaults to {@link #DEFAULT_DRAIN_TIMEOUT}.
+     *
+     * @return the drain timeout
+     */
+    default @NonNull Duration drainTimeout() {
+        return DEFAULT_DRAIN_TIMEOUT;
+    }
 
 }

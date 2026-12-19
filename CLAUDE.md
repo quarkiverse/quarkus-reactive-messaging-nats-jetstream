@@ -77,7 +77,7 @@ This is a multi-module Maven project containing two Quarkus extensions:
 - Uses factory pattern to create processor instances
 
 **Message Processors**:
-- **MessagePublisherProcessor**: Handles incoming messages from NATS JetStream (pull or push consumers)
+- **MessagePublisherProcessor**: Handles incoming messages from NATS JetStream; **Incoming channels** always bind to their consumer as pull
 - **MessageSubscriberProcessor**: Handles outgoing messages to NATS JetStream
 - Located in `messaging/runtime/src/main/java/.../processors/`
 - Each processor tracks its own health status
@@ -91,17 +91,16 @@ This is a multi-module Maven project containing two Quarkus extensions:
 - **store/**: Key/Value store support
 - **tracing/**: OpenTelemetry integration for distributed tracing
 
-**Configuration** (`client/runtime/src/main/java/.../client/runtime/configuration/` for datasources, `messaging/runtime/src/main/java/.../connector/configuration/` for channels):
-- **mapper/**: Maps between Quarkus configuration and NATS JetStream API objects
-- Handles both stream and consumer configuration (pull and push)
-- Supports Key/Value store configuration
+**Configuration** (`client/runtime/src/main/java/.../client/configuration/` for datasources, `messaging/runtime/src/main/java/.../connector/configuration/` for channels):
+- `*Mapper` classes (MapStruct) map between Quarkus configuration and NATS JetStream API objects
+- Handles stream, consumer (pull and push options), key-value store and object store configuration
 
 ### Message Flow
 
-**Incoming (Pull/Push Consumer → Application)**:
+**Incoming (Pull Consumer → Application)**:
 1. `JetStreamConnector.getPublisher()` called by SmallRye Reactive Messaging
 2. Factory creates appropriate `MessagePublisherProcessor`
-3. Processor subscribes to NATS JetStream consumer
+3. Processor binds to the configured NATS JetStream consumer as a pull consumer and fetches messages
 4. Messages flow to application via Reactive Streams `Publisher`
 
 **Outgoing (Application → JetStream Stream)**:
@@ -114,15 +113,17 @@ This is a multi-module Maven project containing two Quarkus extensions:
 
 1. **Connection-level**: `quarkus.messaging.nats.connection.*` - Defines NATS server connection
 2. **Stream-level**: `quarkus.messaging.nats.streams.[stream-name].*` - Defines JetStream streams
-3. **Consumer-level**: `quarkus.messaging.nats.streams.[stream-name].pull-consumers.[consumer-name].*` or `push-consumers.[consumer-name].*`
+3. **Consumer-level**: `quarkus.messaging.nats.consumers.[consumer-name].*` - A flat map; each consumer names its `stream`. `pull-options.*` and `push-options.*` are nested groups, but an **Incoming channel** always binds to its consumer as pull (`push-options` only apply to consumers used through the `Client` API, such as the request/reply consumer)
 4. **Channel-level**: `mp.messaging.incoming.[channel].*` or `mp.messaging.outgoing.[channel].*` - Maps channels to streams/consumers/subjects
+
+Named datasources repeat levels 1-3 under `quarkus.messaging.nats.data-sources.[datasource-name].*`; a channel selects one with its `datasource` attribute.
 
 ## Key Development Notes
 
 ### Testing Strategy
 
 - **client/runtime/src/test/**: Unit tests of the client (tracing, configuration mapping)
-- **client/deployment/src/test/**: Client tests against a NATS Testcontainer (`ClientTest`), and tests that start a Quarkus application with only the client extension (no Reactive Messaging). The NATS container used by Dev Services and these tests is `JetStreamContainer` in `client/deployment`
+- **client/deployment/src/test/**: Tests that start a Quarkus application with only the client extension (no Reactive Messaging) and use the `Client` against Dev Services (prior art: `ClientExtensionTest`; `LogCapture` captures logs while the app runs). The NATS container used by Dev Services and these tests is `JetStreamContainer` in `client/deployment`
 - **messaging/deployment/src/test/**: Unit tests that start a Quarkus application with the extension
 - **client/integration-tests/src/test/**: Integration tests of the client extension without Reactive Messaging (JVM and Native)
 - **messaging/integration-tests/src/test/**: Integration tests using the full extension (JVM and Native)
@@ -135,7 +136,13 @@ The extension provides Dev Services support that automatically starts a NATS ser
 
 ### Client Thread Pool
 
-Each `Client` owns a thread pool (`ClientThreadPool`), configured per datasource with `quarkus.messaging.nats.thread-pool.*` (`ThreadPoolConfiguration`) and shut down in `Client.close()`. All blocking client calls (publish, `next`/`fetch`, stream/consumer/KV/object store operations) run on it via `Context.threadPool()`. It is a jboss-threads `EnhancedQueueExecutor`, or a virtual thread per task when `thread-pool.virtual-threads=true`. The NATS connection never uses that pool or Quarkus's global `ExecutorService` bean: `AbstractClientFactory` gives `Options.executor` a dedicated `ConnectionExecutor` (thread-per-task with daemon threads, `client/runtime/.../client/connection/ConnectionExecutor.java`), which `ClientImpl.close()` shuts down right after `connection.close()` and before the client pool. This keeps jnats's permanently running socket reader and writer loops off the global pool, which Quarkus shuts down early in the shutdown sequence and which would otherwise not terminate before the client is closed, and off JVM exit. The `subscribe(...)` loops use dedicated single-thread executors.
+Each `Client` owns a thread pool (`ClientThreadPool`), configured per datasource with `quarkus.messaging.nats.thread-pool.*` (`ThreadPoolConfiguration`) and shut down in `Client.close()`. All blocking client calls (publish, `next`/`fetch`, sync acks, push subscription binding, stream/consumer/KV/object store operations) run on it via `Context.threadPool()`. It is a jboss-threads `EnhancedQueueExecutor`, or a virtual thread per task when `thread-pool.virtual-threads=true`. The `subscribe(...)` pull loops use dedicated single-thread executors.
+
+The NATS connection never uses that pool or Quarkus's global `ExecutorService` bean: `AbstractClientFactory` gives `Options.executor` a dedicated `ConnectionExecutor` (thread-per-task with daemon threads, `client/runtime/.../client/connection/ConnectionExecutor.java`). This keeps jnats's permanently running socket reader and writer loops off the global pool, which Quarkus shuts down early in the shutdown sequence and which would otherwise not terminate before the client is closed, and off JVM exit.
+
+`ClientImpl.close()` is bounded by `connection.drain-timeout`: it waits at most half of it for in-flight client pool work (the pool keeps accepting work, so sync acks still run), drains the connection with the rest, closes the connection, then closes the connection executor (waiting before interrupting) and finally the pool.
+
+Every `Client` is created and connected at startup by `JetStreamResourceInitializer`, on its own new Vert.x event loop context (never the caller's). Connection errors go to the `io.nats.client.ErrorListener` bean qualified with `@Identifier("<datasource>")`, or else to `ErrorListenerImpl`, which logs at warn. Missed idle heartbeats fail only push subscriptions made with `subscribeFailingOnMissedHeartbeats` (the request/reply reply consumer, `reply.idle-heartbeat`), through `HeartbeatAlarms`.
 
 ### GraalVM Native Support
 
@@ -152,11 +159,13 @@ The build uses several annotation processors:
 
 **Incoming channels** require:
 - `stream`: The JetStream stream name
-- `consumer`: The consumer name (must be pre-configured or auto-configured)
+- `consumer`: The consumer name, configured under `quarkus.messaging.nats.consumers` or already present on the server; the channel binds to it as a pull consumer
 
 **Outgoing channels** require:
 - `stream`: The JetStream stream name
 - `subject`: The subject to publish to
+
+Optional channel settings with behavioural impact: incoming `ack-mode` (sync default, async), `failure-strategy` (nak default, term, fail; also applied to messages whose payload type cannot be resolved, while undeserializable payloads are always terminated), `retry-backoff`/`retry-max-backoff`; outgoing `max-inflight` (default 1: publishes in send order), `reply.route` (default true), and for request/reply `reply.idle-heartbeat`. Client-level: `connection.drain-timeout`, build-time `quarkus.messaging.nats.allowed-payload-types` (type-header allow-list).
 
 ### Health Checks
 
@@ -171,3 +180,17 @@ The connector implements `HealthReporter` and reports both liveness and readines
 - **OpenTelemetry**: For distributed tracing
 - **Lombok**: For reducing boilerplate
 - **Jackson**: For JSON serialization/deserialization
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs are tracked in GitHub Issues on quarkiverse/quarkus-reactive-messaging-nats-jetstream, using the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five default triage labels: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.

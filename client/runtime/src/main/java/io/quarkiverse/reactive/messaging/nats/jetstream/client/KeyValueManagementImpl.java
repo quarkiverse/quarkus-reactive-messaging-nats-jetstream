@@ -5,6 +5,7 @@ import java.util.concurrent.ExecutorService;
 
 import org.jspecify.annotations.NonNull;
 
+import io.nats.client.api.KeyValueStatus;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.connection.NativeConnection;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.store.KeyValueManagement;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.store.KeyValueManagementException;
@@ -20,13 +21,13 @@ class KeyValueManagementImpl implements KeyValueManagement {
 
     @Override
     public @NonNull Uni<Void> addIfAbsent(@NonNull final KeyValueConfiguration configuration) {
-        return bucketNames()
-                .onItem().transformToUni(bucketNames -> {
-                    if (!bucketNames.contains(configuration.bucketName())) {
+        return status(configuration.bucketName())
+                .chain(existing -> {
+                    if (existing == null) {
                         return add(configuration);
-                    } else {
-                        return Uni.createFrom().voidItem();
                     }
+                    warnIfDifferent(configuration, existing.getConfiguration());
+                    return Uni.createFrom().voidItem();
                 })
                 .onFailure().transform(KeyValueManagementException::new)
                 .runSubscriptionOn(threadPool())
@@ -40,6 +41,30 @@ class KeyValueManagementImpl implements KeyValueManagement {
                 .onFailure().transform(KeyValueManagementException::new)
                 .runSubscriptionOn(threadPool())
                 .emitOn(this::runOnContext);
+    }
+
+    /**
+     * Looks the bucket up by name, emitting null when it does not exist.
+     */
+    private @NonNull Uni<KeyValueStatus> status(@NonNull final String bucketName) {
+        return keyValueManagement()
+                .chain(keyValueManagement -> Uni.createFrom()
+                        .item(Unchecked.supplier(() -> keyValueManagement.getStatus(bucketName))))
+                .onFailure(ApiErrors::isStreamNotFound).recoverWithNull();
+    }
+
+    private static void warnIfDifferent(@NonNull final KeyValueConfiguration configuration,
+            final io.nats.client.api.@NonNull KeyValueConfiguration actual) {
+        final var expected = KeyValueConfiguration.of(configuration);
+        ConfigurationDrift.of("Key-value store " + configuration.bucketName())
+                .compare("storage-type", expected.getStorageType(), actual.getStorageType())
+                .compare("replicas", configuration.replicas(), actual.getReplicas())
+                .compare("max-history-per-key", (long) configuration.maxHistoryPerKey(), actual.getMaxHistoryPerKey())
+                .compare("description", configuration.description(), actual.getDescription())
+                .compare("max-bucket-size", configuration.maxBucketSize(), actual.getMaxBucketSize())
+                .compare("ttl", configuration.ttl(), actual.getTtl())
+                .compare("compression", configuration.compression(), actual.isCompressed())
+                .warnIfDifferent();
     }
 
     private @NonNull Uni<Void> add(@NonNull final KeyValueConfiguration configuration) {

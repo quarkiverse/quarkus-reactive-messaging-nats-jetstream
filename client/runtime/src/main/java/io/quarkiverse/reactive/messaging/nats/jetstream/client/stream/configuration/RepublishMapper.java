@@ -4,7 +4,7 @@ import org.mapstruct.Mapper;
 import org.mapstruct.Mapping;
 
 @Mapper
-interface RepublishMapper {
+public interface RepublishMapper {
 
     RepublishImpl map(io.nats.client.api.Republish source);
 

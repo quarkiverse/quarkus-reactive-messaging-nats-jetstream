@@ -5,6 +5,8 @@ import java.util.Optional;
 
 import org.jspecify.annotations.NonNull;
 
+import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.AcknowledgeMode;
+
 /**
  * Represents the configuration of a consumer channel. This interface extends
  * {@link ChannelConfiguration} and defines additional configurations specific
@@ -51,6 +53,42 @@ public interface ConsumerChannelConfiguration extends ChannelConfiguration {
      */
     @NonNull
     Duration timeout();
+
+    /**
+     * Retrieves the maximum retry backoff for the consumer channel, if specified. The backoff between retries of a
+     * failed subscription doubles with every consecutive failure, starting from the
+     * {@link #getRetryBackoff() retry backoff}, but never exceeds this maximum.
+     *
+     * @return the maximum retry backoff
+     */
+    default @NonNull Optional<Duration> retryMaxBackoff() {
+        return Optional.empty();
+    }
+
+    /**
+     * Retrieves the maximum retry backoff for the consumer channel, five minutes if not specified.
+     *
+     * @return the maximum retry backoff as a non-null {@code Duration}
+     */
+    default @NonNull Duration getRetryMaxBackoff() {
+        return retryMaxBackoff().orElse(Duration.ofMinutes(5));
+    }
+
+    /**
+     * Retrieves how messages received by the consumer channel are acknowledged.
+     *
+     * @return the acknowledgement mode, {@link AcknowledgeMode#SYNC} by default
+     */
+    default @NonNull AcknowledgeMode ackMode() {
+        return AcknowledgeMode.SYNC;
+    }
+
+    /**
+     * @return what the channel does with a message the application nacks
+     */
+    default @NonNull FailureStrategy failureStrategy() {
+        return FailureStrategy.NAK;
+    }
 
     /**
      * Retrieves the name of the consumer associated with the current consumer channel configuration.

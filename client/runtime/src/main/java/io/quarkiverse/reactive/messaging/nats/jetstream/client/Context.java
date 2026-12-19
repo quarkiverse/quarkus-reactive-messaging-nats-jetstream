@@ -1,5 +1,6 @@
 package io.quarkiverse.reactive.messaging.nats.jetstream.client;
 
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutorService;
 import java.util.function.Function;
@@ -48,6 +49,26 @@ public interface Context {
      */
     @NonNull
     Function<Supplier<Void>, CompletionStage<Void>> runOnContext(@NonNull Metadata metadata);
+
+    /**
+     * Provides a function that runs a blocking {@link Supplier} task on the {@link #threadPool() thread pool} of the
+     * client. The default implementation completes the returned stage on the pool thread that ran the task (or fails it
+     * when the pool rejects the task); implementations bound to a Vert.x context, such as the client's, complete it on
+     * the context of the given metadata instead, as {@link #runOnContext(Metadata)} does.
+     *
+     * @param metadata the context-specific metadata that defines execution parameters; must not be null
+     * @return a non-null {@link Function} that accepts a {@link Supplier<Void>} and returns a {@link CompletionStage<Void>}
+     *         completed when the supplied task has run
+     */
+    default @NonNull Function<Supplier<Void>, CompletionStage<Void>> runBlocking(@NonNull Metadata metadata) {
+        return action -> {
+            try {
+                return CompletableFuture.supplyAsync(action, threadPool());
+            } catch (RuntimeException e) {
+                return CompletableFuture.failedFuture(e);
+            }
+        };
+    }
 
     /**
      * Gives a received message its own context to be processed on, unless it already has one, so that state

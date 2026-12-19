@@ -1,5 +1,7 @@
 package io.quarkiverse.reactive.messaging.nats.jetstream.client;
 
+import java.time.Duration;
+
 import org.jspecify.annotations.NonNull;
 
 import io.nats.client.Nats;
@@ -9,6 +11,7 @@ import io.quarkiverse.reactive.messaging.nats.jetstream.client.connection.Connec
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.connection.ConnectionExecutor;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.connection.ConnectionListener;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.connection.ErrorListener;
+import io.quarkiverse.reactive.messaging.nats.jetstream.client.connection.HeartbeatAlarms;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.connection.NativeConnection;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.Serializer;
 
@@ -24,9 +27,11 @@ abstract class AbstractClientFactory implements ClientFactory {
         try {
             threadPool = ClientThreadPool.of(threadPoolConfiguration);
             connectionExecutor = ConnectionExecutor.of();
+            final var heartbeatAlarms = new HeartbeatAlarms();
             connection = NativeConnection
-                    .of(Nats.connect(createConnectionOptions(configuration, connectionExecutor)));
-            return create(connection, threadPool, serializer, connectionExecutor);
+                    .of(Nats.connect(createConnectionOptions(configuration, connectionExecutor, heartbeatAlarms)));
+            return create(connection, threadPool, serializer, connectionExecutor, heartbeatAlarms,
+                    configuration.drainTimeout());
         } catch (Exception e) {
             if (connection != null) {
                 closeConnection(connection);
@@ -44,7 +49,9 @@ abstract class AbstractClientFactory implements ClientFactory {
     abstract @NonNull Client create(@NonNull final NativeConnection connection,
             @NonNull final ClientThreadPool threadPool,
             @NonNull Serializer serializer,
-            @NonNull final ConnectionExecutor connectionExecutor);
+            @NonNull final ConnectionExecutor connectionExecutor,
+            @NonNull final HeartbeatAlarms heartbeatAlarms,
+            @NonNull Duration drainTimeout);
 
     /**
      * Stops the reader and writer loops of a connection that failed to start up, so that the executor running them
@@ -59,12 +66,12 @@ abstract class AbstractClientFactory implements ClientFactory {
     }
 
     private Options createConnectionOptions(ConnectionConfiguration configuration,
-            ConnectionExecutor connectionExecutor) throws Exception {
+            ConnectionExecutor connectionExecutor, HeartbeatAlarms heartbeatAlarms) throws Exception {
         final var optionsBuilder = new Options.Builder();
         optionsBuilder.servers(configuration.servers().toArray(new String[0]));
         optionsBuilder.maxReconnects(configuration.maximumReconnects());
         optionsBuilder.connectionListener(ConnectionListener.of());
-        optionsBuilder.errorListener(getErrorListener(configuration));
+        optionsBuilder.errorListener(heartbeatAlarms.listener(getErrorListener(configuration)));
         configuration.username().ifPresent(username -> optionsBuilder.userInfo(username, configuration.password().orElse("")));
         configuration.token().map(String::toCharArray).ifPresent(optionsBuilder::token);
         configuration.credentialPath().ifPresent(optionsBuilder::credentialPath);

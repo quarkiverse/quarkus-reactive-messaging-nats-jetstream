@@ -6,8 +6,8 @@ import lombok.extern.jbosslog.JBossLog;
 
 /**
  * Closes a JetStream {@link Client} synthetic CDI bean when its {@code @ApplicationScoped} context is destroyed,
- * i.e. on application shutdown. One {@link Client} bean is created per configured datasource by
- * {@code JetStreamProcessor} and created by {@link ClientBeanCreator}.
+ * i.e. on application shutdown. One {@link Client} bean is registered per configured datasource by
+ * {@code NatsClientProcessor} in the client deployment module and created by {@link ClientBeanCreator}.
  */
 @JBossLog
 public class ClientBeanDestroyer implements BeanDestroyer<Client> {
@@ -16,8 +16,11 @@ public class ClientBeanDestroyer implements BeanDestroyer<Client> {
     public void destroy(Client instance, SyntheticCreationalContext<Client> context) {
         try {
             instance.close();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            log.errorf(e, "Interrupted while closing JetStream client");
         } catch (Exception e) {
-            log.error("Could not close JetStream client: " + e.getMessage());
+            log.errorf(e, "Could not close JetStream client: %s", e.getMessage());
         }
     }
 }

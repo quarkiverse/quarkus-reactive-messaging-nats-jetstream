@@ -44,7 +44,7 @@ public interface ConsumerConfiguration {
     }
 
     /**
-     * Retrieves the name of the consumer.
+     * Retrieves the name of the consumer. In configuration, it defaults to the configuration key of the consumer.
      *
      * @return the non-null name of the consumer
      */

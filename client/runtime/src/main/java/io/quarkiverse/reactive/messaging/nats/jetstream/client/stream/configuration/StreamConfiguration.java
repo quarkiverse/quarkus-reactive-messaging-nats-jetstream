@@ -9,6 +9,7 @@ import java.util.Set;
 import org.jspecify.annotations.NonNull;
 import org.mapstruct.factory.Mappers;
 
+import io.quarkus.runtime.annotations.ConfigDocIgnore;
 import io.smallrye.config.WithDefault;
 
 /**
@@ -46,7 +47,7 @@ public interface StreamConfiguration {
     }
 
     /**
-     * Retrieves the name as a non-null string.
+     * The name of the stream. In configuration, it defaults to the configuration key of the stream.
      *
      * @return A non-null string representing the name.
      */
@@ -114,9 +115,9 @@ public interface StreamConfiguration {
     Optional<Long> maxMessages();
 
     /**
-     * Gets the maximum messages for this stream configuration.
+     * Gets the maximum number of messages per subject for this stream configuration.
      *
-     * @return the maximum number of messages for this stream.
+     * @return the maximum number of messages per subject for this stream.
      */
     @NonNull
     Optional<Long> maxMessagesPerSubject();
@@ -154,11 +155,11 @@ public interface StreamConfiguration {
     int replicas();
 
     /**
-     * Gets whether acknowledgements are required in this stream configuration.
+     * Whether the server does not acknowledge messages published to this stream.
      *
-     * @return true if acknowedgments are not required.
+     * @return true if published messages are not acknowledged.
      */
-    @WithDefault("true")
+    @WithDefault("false")
     boolean noAck();
 
     /**
@@ -170,8 +171,9 @@ public interface StreamConfiguration {
     Optional<String> templateOwner();
 
     /**
-     * Gets the duplicate checking window stream configuration. Duration.ZERO
-     * means duplicate checking is not enabled.
+     * Gets the duplicate checking window stream configuration. Zero, or no value, does not disable duplicate
+     * checking: the window is then left to the server, which defaults it to two minutes (or to the stream's maximum
+     * age, if that is shorter).
      *
      * @return the duration of the window.
      */
@@ -179,10 +181,12 @@ public interface StreamConfiguration {
     Optional<Duration> duplicateWindow();
 
     /**
-     * Gets the subjects for this stream configuration.
+     * Gets the subjects for this stream configuration. A mirror stream has no subjects.
      *
-     * @return the subject of the stream.
+     * @return the subjects of the stream, empty when it has none.
      */
+    // In configuration, StreamConfigurationProperties maps the subjects property; documented there
+    @ConfigDocIgnore
     @NonNull
     Set<String> subjects();
 
@@ -240,7 +244,9 @@ public interface StreamConfiguration {
      * Get the flag indicating if the stream is sealed.
      *
      * @return the sealed flag
+     * @deprecated a stream cannot be created sealed, so the setting has no effect: setting it logs a warning at startup.
      */
+    @Deprecated(since = "4.0.3", forRemoval = true)
     @WithDefault("false")
     boolean sealed();
 

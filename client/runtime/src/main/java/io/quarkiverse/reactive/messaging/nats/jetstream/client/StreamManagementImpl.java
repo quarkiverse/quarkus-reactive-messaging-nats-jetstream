@@ -7,6 +7,7 @@ import java.util.concurrent.ExecutorService;
 
 import org.jspecify.annotations.NonNull;
 
+import io.nats.client.api.StreamInfo;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.connection.NativeConnection;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.api.Message;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.stream.StreamContext;
@@ -63,7 +64,7 @@ class StreamManagementImpl implements StreamManagement {
 
     @Override
     public @NonNull Uni<Stream> addSubject(@NonNull final String stream, @NonNull final String subject) {
-        return stream(stream)
+        return lookUpStream(stream)
                 .chain(streamInfo -> addSubject(streamInfo, subject))
                 .onFailure().transform(StreamManagementException::new)
                 .runSubscriptionOn(threadPool())
@@ -72,7 +73,7 @@ class StreamManagementImpl implements StreamManagement {
 
     @Override
     public @NonNull Uni<Stream> removeSubject(@NonNull final String stream, @NonNull final String subject) {
-        return stream(stream)
+        return lookUpStream(stream)
                 .chain(streamInfo -> removeSubject(streamInfo, subject))
                 .onFailure().transform(StreamManagementException::new)
                 .runSubscriptionOn(threadPool())
@@ -81,13 +82,10 @@ class StreamManagementImpl implements StreamManagement {
 
     @Override
     public @NonNull Uni<Stream> addIfAbsent(@NonNull StreamConfiguration configuration) {
-        return streamNames().chain(streamNames -> {
-            if (streamNames.contains(configuration.name())) {
-                return stream(configuration.name());
-            } else {
-                return addStream(configuration);
-            }
-        })
+        return streamInfoIfExists(configuration.name())
+                .onItem().ifNotNull().invoke(existing -> warnIfDifferent(configuration, existing.getConfiguration()))
+                .onItem().ifNotNull().transform(Stream::of)
+                .onItem().ifNull().switchTo(() -> addStream(configuration))
                 .onFailure().transform(StreamManagementException::new)
                 .runSubscriptionOn(threadPool())
                 .emitOn(this::runOnContext);
@@ -138,6 +136,52 @@ class StreamManagementImpl implements StreamManagement {
                 .onItem().ifNotNull().transform(HashSet::new);
     }
 
+    /**
+     * Looks the stream up by name, without leaving the calling thread.
+     */
+    private @NonNull Uni<StreamInfo> lookUpStreamInfo(@NonNull final String stream) {
+        return jetStreamManagement()
+                .chain(jetStreamManagement -> Uni.createFrom()
+                        .item(Unchecked.supplier(() -> jetStreamManagement.getStreamInfo(stream))));
+    }
+
+    /**
+     * Looks the stream up by name, without leaving the calling thread, failing when it does not exist.
+     */
+    private @NonNull Uni<Stream> lookUpStream(@NonNull final String stream) {
+        return lookUpStreamInfo(stream).map(Stream::of);
+    }
+
+    /**
+     * Looks the stream up by name, emitting null when it does not exist.
+     */
+    private @NonNull Uni<StreamInfo> streamInfoIfExists(@NonNull final String stream) {
+        return lookUpStreamInfo(stream).onFailure(ApiErrors::isStreamNotFound).recoverWithNull();
+    }
+
+    private static void warnIfDifferent(@NonNull final StreamConfiguration configuration,
+            final io.nats.client.api.@NonNull StreamConfiguration actual) {
+        final var expected = StreamConfiguration.of(configuration);
+        ConfigurationDrift.of("Stream " + configuration.name())
+                .compare("subjects", configuration.subjects(), actual.getSubjects())
+                .compare("retention-policy", expected.getRetentionPolicy(), actual.getRetentionPolicy())
+                .compare("storage-type", expected.getStorageType(), actual.getStorageType())
+                .compare("discard-policy", expected.getDiscardPolicy(), actual.getDiscardPolicy())
+                .compare("compression", expected.getCompressionOption(), actual.getCompressionOption())
+                .compare("replicas", configuration.replicas(), actual.getReplicas())
+                .compare("description", configuration.description(), actual.getDescription())
+                .compare("max-consumers", configuration.maxConsumers(), actual.getMaxConsumers())
+                .compare("max-messages", configuration.maxMessages(), actual.getMaxMsgs())
+                .compare("max-messages-per-subject", configuration.maxMessagesPerSubject(), actual.getMaxMsgsPerSubject())
+                .compare("max-bytes", configuration.maxBytes(), actual.getMaxBytes())
+                .compare("max-age", configuration.maxAge(), actual.getMaxAge())
+                .compare("maximum-message-size", configuration.maximumMessageSize(), actual.getMaximumMessageSize())
+                // the server replaces a zero duplicate window with its default
+                .compare("duplicate-window", configuration.duplicateWindow().filter(window -> !window.isZero()),
+                        actual.getDuplicateWindow())
+                .warnIfDifferent();
+    }
+
     private @NonNull Uni<Stream> addStream(@NonNull final StreamConfiguration configuration) {
         return jetStreamManagement()
                 .chain(jetStreamManagement -> Uni.createFrom()
@@ -153,7 +197,7 @@ class StreamManagementImpl implements StreamManagement {
     }
 
     private @NonNull Uni<Stream> addSubject(@NonNull final Stream stream, @NonNull final String subject) {
-        if (stream.streamState().subjects().stream().anyMatch(streamSubject -> streamSubject.name().equals(subject))) {
+        if (stream.configuration().subjects().contains(subject)) {
             return Uni.createFrom().item(stream);
         } else {
             final var subjects = new ArrayList<>(stream.configuration().subjects());

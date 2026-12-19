@@ -20,6 +20,17 @@ public interface PublisherChannelConfiguration extends ChannelConfiguration {
     String subject();
 
     /**
+     * Retrieves the maximum number of messages published concurrently on the channel. With the default of one,
+     * messages are stored in the order they are sent; a higher value allows concurrent publishing, and messages may
+     * then be stored out of order.
+     *
+     * @return the maximum number of in-flight publishes, at least one; one unless configured
+     */
+    default int maxInflight() {
+        return 1;
+    }
+
+    /**
      * Retrieves the optional reply subject associated with the publisher channel configuration.
      * The reply subject determines where reply messages are directed for a given request-reply interaction.
      *
@@ -28,6 +39,14 @@ public interface PublisherChannelConfiguration extends ChannelConfiguration {
      */
     @NonNull
     Optional<String> replySubject();
+
+    /**
+     * @return whether a message carrying the reply subject of an incoming request is published to that reply subject
+     *         instead of {@link #subject()}
+     */
+    default boolean replyRoute() {
+        return true;
+    }
 
     /**
      * Retrieves the optional reply timeout duration for the publisher channel configuration.
@@ -51,6 +70,16 @@ public interface PublisherChannelConfiguration extends ChannelConfiguration {
      */
     @NonNull
     Optional<Duration> replyInactiveThreshold();
+
+    /**
+     * The idle heartbeat of the reply consumer in a request-reply interaction. Missed heartbeats reset the reply
+     * subscription, so that a reply consumer the server removed (for example during a long disconnect) is recreated.
+     *
+     * @return the idle heartbeat period, or empty when the reply consumer has no idle heartbeat
+     */
+    default @NonNull Optional<Duration> replyIdleHeartbeat() {
+        return Optional.empty();
+    }
 
     /**
      * Retrieves the {@code CorrelationIdHandler} associated with the publisher channel configuration.

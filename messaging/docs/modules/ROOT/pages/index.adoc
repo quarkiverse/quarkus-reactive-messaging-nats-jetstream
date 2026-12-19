@@ -91,6 +91,64 @@ public class DataConsumer {
 ----
 If you want more examples, please take a look at the tests of the extension.
 
+=== Failure handling
+
+What happens to a message the application nacks is set per incoming channel with `failure-strategy`:
+
+- `nak` (default): the message is nak'd, and the server redelivers it.
+- `term`: the message is terminated, and the server does not redeliver it.
+- `fail`: the message is nak'd and the channel fails: it stops receiving messages and reports itself down in the
+readiness and liveness health checks, until the application is restarted.
+
+A nack whose metadata carries a `NotAcknowledgeMetadata` (for example `NotAcknowledgeMetadata.of(delay)` to redeliver
+after a delay, or `NotAcknowledgeMetadata.terminate()`) is done as the metadata says, whatever the strategy.
+
+A message whose payload type cannot be resolved (no `payload-type` is configured and the type header names a class
+that is neither allowed nor in the application's packages, or cannot be loaded) never reaches the application, and
+goes through the failure strategy as if the application had nacked it: another application that knows the type may
+be able to read it. A message whose payload cannot be deserialized never reaches the application either; it is
+terminated, since it would fail again, and with the `fail` strategy it also fails the channel.
+
+The `Client` API, without a channel, terminates both kinds of messages, unless a `ReceiveFailureHandler` is given to
+`subscribe`. The handler can tell them apart: an unresolvable payload type is reported as a `PayloadTypeException`.
+
+Every received message carries `IncomingMessageMetadata`, which can terminate it (`term()`), whatever the strategy, or
+report that it is still being processed (`inProgress()`), which restarts the consumer's ack wait so that a slow message
+is not redelivered:
+
+----
+package inbound;
+
+import java.util.concurrent.CompletionStage;
+
+import jakarta.enterprise.context.ApplicationScoped;
+
+import org.eclipse.microprofile.reactive.messaging.Incoming;
+import org.eclipse.microprofile.reactive.messaging.Message;
+
+import io.quarkiverse.reactive.messaging.nats.jetstream.connector.message.IncomingMessageMetadata;
+import io.smallrye.common.annotation.Blocking;
+
+@ApplicationScoped
+public class DataConsumer {
+
+    @Incoming("data")
+    @Blocking
+    public CompletionStage<Void> consume(Message<Data> message) {
+        final var control = message.getMetadata(IncomingMessageMetadata.class).orElseThrow();
+        if (!isValid(message.getPayload())) {
+            return control.term(); // never redelivered
+        }
+        for (var step : steps(message.getPayload())) {
+            step.run();
+            control.inProgress(); // restarts the ack wait
+        }
+        return message.ack();
+    }
+
+}
+----
+
 == Request/Reply (RequestReply)
 
 Instead of plain pub/sub, you can use request/reply semantics: inject `RequestReply<Req, Rep>` on an outgoing channel and call `request()`. Each call publishes the payload on the channel's subject and returns a `Uni` that completes when the matching reply arrives, or fails with `TimeoutException` if no reply arrives within `reply.timeout`.
@@ -140,7 +198,7 @@ public class OrderService {
 
 === Replier
 
-The replier is a plain `@Incoming`/`@Outgoing` method. The connector reads the reply subject advertised by the requestor (the `message.reply-subject` header) and routes the returned payload there automatically, echoing the correlation id (`message.correlation-id`) so concurrent requestors never receive each other's replies:
+The replier is a plain `@Incoming`/`@Outgoing` method. The connector reads the reply subject advertised by the requestor (the `message.reply-subject` header) and routes the returned payload there automatically, echoing the correlation id (`message.correlation-id`) so concurrent requestors never receive each other's replies. A method that forwards requests instead of replying to them opts out with `reply.route=false` on its outgoing channel (see the outgoing channel attributes):
 
 ----
 package inbound;
@@ -182,6 +240,7 @@ mp.messaging.outgoing.orders-out.subject=orders
 | mp.messaging.outgoing.[channel-name].reply.subject | The subject on which replies are expected | String | `<subject>.replies`
 | mp.messaging.outgoing.[channel-name].reply.timeout | How long to wait for a reply in milliseconds | Long | 5000
 | mp.messaging.outgoing.[channel-name].reply.inactive-threshold | How long NATS keeps an idle request/reply consumer before reclaiming it, in milliseconds | Long | 60000
+| mp.messaging.outgoing.[channel-name].reply.idle-heartbeat | How often NATS sends an idle heartbeat to the request/reply consumer, in milliseconds. Three missed heartbeats reset the reply subscription. `0` disables the heartbeat | Long | 5000
 | mp.messaging.outgoing.[channel-name].reply.correlation-id.handler | The `@Identifier` of the `CorrelationIdHandler` bean used to generate and parse correlation ids | String | uuid
 | mp.messaging.outgoing.[channel-name].reply.failure.handler | The `@Identifier` of the `ReplyFailureHandler` bean used to turn reply payloads into failures | String |
 |======
@@ -192,6 +251,7 @@ The correlation id travels in the NATS message header `message.correlation-id`; 
 
 - Every requestor instance creates its own *non-durable* consumer on the shared reply subject (`deliver_policy=new`, `max_deliver=1`) and receives every reply; replies are demultiplexed by correlation id and non-matches are acknowledged and discarded. This trades a little extra network traffic for zero instance identity: requestors and repliers can scale independently.
 - Idle consumers are reclaimed by NATS after `reply.inactive-threshold`, so no consumer leaks accumulate.
+- A reply consumer reclaimed while the application was disconnected for longer than `reply.inactive-threshold` is detected by its missed idle heartbeats (`reply.idle-heartbeat`): the pending replies fail, and the next request creates a new reply consumer.
 - If publishing the request fails, the returned `Uni` fails with `PublishException`.
 - If a reply payload should be treated as an error, provide a CDI bean implementing `ReplyFailureHandler` (selected per channel via `reply.failure.handler`) and return the failure from it; the caller's `Uni` fails with that error.
 - To observe in-flight requests, use `RequestReply.getPendingReplies()`; pending entries are removed on completion, failure, timeout and shutdown.
@@ -390,32 +450,34 @@ quarkus.messaging.nats.trace-payload=true
 == Configuration
 The stream, consumer, key-value store and object store configurations are all optional. Each declared entry is created on NATS if it does not already exist (`addIfAbsent`); if the configuration for a given name is omitted entirely, it is assumed to already exist on NATS.
 
-.NATS connection configuration
-[cols="4",options="header"]
-|======
-| Property Name | Description | Type | Default Value
-| quarkus.messaging.nats.connection.servers | A comma-separated list of URI's nats://\{host\}:\{port\} to use for establishing the initial connection to the NATS cluster. | String | nats://localhost:4222
-| quarkus.messaging.nats.connection.username | The username to connect to the NATS server | String |
-| quarkus.messaging.nats.connection.password | The password to connect to the NATS server | String |
-| quarkus.messaging.nats.connection.token | The token to connect to the NATS server | String |
-| quarkus.messaging.nats.connection.credential-path | The path to the credentials file to connect to the NATS server | String |
-| quarkus.messaging.nats.connection.connection-timeout | The connection timeout | Duration |
-| quarkus.messaging.nats.connection.error-listener | The classname for the error listener | String |
-| quarkus.messaging.nats.connection.buffer-size | The size in bytes to make buffers for connections | Integer |
-| quarkus.messaging.nats.connection.tls-algorithm | The TLS algorithm | String |
-| quarkus.messaging.nats.connection.connection-attempts | The maximum number of attempts to attempt to re-connect to NATS | Integer | -1 (unlimited)
-| quarkus.messaging.nats.connection.connection-backoff | Back-off delay between to attempt to re-connect to NATS | Duration | 1s
-| quarkus.messaging.nats.connection.tls-configuration-name | The name of the TLS configuration (bucket) used for client authentication in the TLS registry. The server hostname is verified against its certificate unless the TLS configuration sets `hostname-verification-algorithm=NONE` | String |
-| quarkus.messaging.nats.connection.inbox-prefix | Retrieves the optional inbox prefix used for communication. The inbox prefix allows customization of the subscriber's inbox name. | String |
-|======
+This section explains how the configuration fits together. Every `quarkus.messaging.nats.*` property, with its
+type and default value, is listed in the <<extension-configuration-reference,configuration reference>> below,
+which is generated from the extension sources.
+
+=== Connection
+
+The connection of the default datasource is configured under `quarkus.messaging.nats.connection`, for example:
+
+[source,properties]
+----
+quarkus.messaging.nats.connection.servers=nats://localhost:4222
+quarkus.messaging.nats.connection.username=guest
+quarkus.messaging.nats.connection.password=guest
+quarkus.messaging.nats.connection.timeout=5s
+quarkus.messaging.nats.connection.maximum-reconnects=10
+----
+
+`maximum-reconnects` is the maximum number of reconnect attempts after the connection is lost; the default, `-1`,
+means unlimited. `tls-configuration-name` names a TLS configuration in the Quarkus TLS registry; the server
+hostname is verified against its certificate unless that TLS configuration sets
+`hostname-verification-algorithm=NONE`.
 
 === Datasources
 
 The connection, streams, consumers, key-value stores and object stores configured directly under
-`quarkus.messaging.nats.*` (as shown in the table above, and in the tables below) belong to the *default*
-datasource. For symmetry with named datasources, the same properties can also be set under
-`quarkus.messaging.nats.default.*` (for example `quarkus.messaging.nats.default.connection.servers`) - both
-spellings are aliases for exactly the same configuration, so use whichever reads better in your application.
+`quarkus.messaging.nats.*` belong to the *default* datasource. For symmetry with named datasources, the same
+properties can also be set under `quarkus.messaging.nats.default.*` (for example
+`quarkus.messaging.nats.default.connection.servers`) - both spellings are aliases for exactly the same configuration, so use whichever reads better in your application.
 
 Additional, named datasources - each with their own connection, streams, consumers, key-value stores and object
 stores - are configured under `quarkus.messaging.nats.data-sources.[datasource-name]`, using the same property
@@ -431,92 +493,17 @@ Every configured datasource - default and named - gets its own `Client` CDI bean
 `Client`" above. A channel picks which datasource it uses via its `datasource` attribute (see "Channel
 configuration" below), and defaults to the default datasource when unset.
 
-Each entry in the `quarkus.messaging.nats.streams` map is created (if absent) with `[stream-name]` as its map key; `name` must be set explicitly and is conventionally the same value as `[stream-name]`.
+=== Streams
 
-.NATS JetStream Stream configuration
-[cols="4",options="header"]
-|======
-| Property Name | Description | Type | Default Value
-| quarkus.messaging.nats.streams.[stream-name].name | The name of the stream | String |
-| quarkus.messaging.nats.streams.[stream-name].retention-policy | Declares the retention policy for the stream | Limits, Interest or WorkQueue | Interest
-| quarkus.messaging.nats.streams.[stream-name].compression | The compression used for stream data | None or S2 | None
-| quarkus.messaging.nats.streams.[stream-name].storage-type | The storage type for stream data | File or Memory | File
-| quarkus.messaging.nats.streams.[stream-name].discard-policy | The discard policy for this stream | New or Old | Old
-| quarkus.messaging.nats.streams.[stream-name].description | Description of the stream | String |
-| quarkus.messaging.nats.streams.[stream-name].max-consumers | The maximum number of consumers for this stream | Long |
-| quarkus.messaging.nats.streams.[stream-name].max-messages | The maximum number of messages for this stream | Long |
-| quarkus.messaging.nats.streams.[stream-name].max-messages-per-subject | The maximum number of messages per subject for this stream | Long |
-| quarkus.messaging.nats.streams.[stream-name].max-bytes | The maximum number of bytes for this stream | Long |
-| quarkus.messaging.nats.streams.[stream-name].max-age | The maximum message age for this stream | Duration |
-| quarkus.messaging.nats.streams.[stream-name].maximum-message-size | The maximum message size for this stream | Integer |
-| quarkus.messaging.nats.streams.[stream-name].replicas | The number of replicas a message must be stored on | Integer | 1
-| quarkus.messaging.nats.streams.[stream-name].no-ack | Whether acknowledgements are disabled for this stream | Boolean | true
-| quarkus.messaging.nats.streams.[stream-name].template-owner | The template json for this stream | String |
-| quarkus.messaging.nats.streams.[stream-name].duplicate-window | The duplicate checking window for the stream. `PT0S` (zero) means duplicate checking is not enabled | Duration |
-| quarkus.messaging.nats.streams.[stream-name].subjects | A comma separated list of the subject names bound to the stream | String |
-| quarkus.messaging.nats.streams.[stream-name].placement | Placement directives to consider when placing replicas of this stream, as a nested group (`.cluster`, `.tags`); random placement when unset | Group |
-| quarkus.messaging.nats.streams.[stream-name].republish | Republish configuration, as a nested group (`.source`, `.destination`, `.headers-only`) | Group |
-| quarkus.messaging.nats.streams.[stream-name].subject-transform | Subject transform applied to the stream, as a nested group (`.source`, `.destination`) | Group |
-| quarkus.messaging.nats.streams.[stream-name].consumer-limits | Default limits applied to consumers of this stream, as a nested group (`.max-ack-pending`, `.inactive-threshold`) | Group |
-| quarkus.messaging.nats.streams.[stream-name].mirror | Configures this stream to mirror another stream, as a nested group (`.source-name`, `.name`, `.start-sequence`, `.start-time`, `.filter-subject`, `.external.*`, `.subject-transforms`, `.consumer-source.*`) | Group |
-| quarkus.messaging.nats.streams.[stream-name].sources.[n] | Sources this stream from one or more other streams; each entry has the same shape as `mirror` | List of Group |
-| quarkus.messaging.nats.streams.[stream-name].sealed | Whether the stream is sealed (no further changes to messages allowed) | Boolean | false
-| quarkus.messaging.nats.streams.[stream-name].allow-rollup | Whether the stream allows rollup | Boolean | false
-| quarkus.messaging.nats.streams.[stream-name].allow-direct | Whether the stream allows direct message access | Boolean | false
-| quarkus.messaging.nats.streams.[stream-name].mirror-direct | Whether the stream allows higher performance and unified direct access for mirrors as well | Boolean | false
-| quarkus.messaging.nats.streams.[stream-name].deny-delete | Whether message delete is denied for the stream | Boolean | false
-| quarkus.messaging.nats.streams.[stream-name].deny-purge | Whether purge is denied for the stream | Boolean | false
-| quarkus.messaging.nats.streams.[stream-name].discard-new-per-subject | Whether the discard-new policy with max messages per subject is applied per subject | Boolean | false
-| quarkus.messaging.nats.streams.[stream-name].first-sequence | The first sequence used in the stream | Long | 1
-| quarkus.messaging.nats.streams.[stream-name].subject-delete-marker-ttl | The subject delete marker TTL | Duration |
-| quarkus.messaging.nats.streams.[stream-name].allow-message-ttl | Whether per-message TTL is allowed | Boolean | false
-| quarkus.messaging.nats.streams.[stream-name].allow-message-schedules | Whether message schedules are allowed | Boolean | false
-| quarkus.messaging.nats.streams.[stream-name].allow-message-counter | Whether the stream is a counter stream | Boolean | false
-| quarkus.messaging.nats.streams.[stream-name].allow-atomic-publish | Whether atomic (batch) publish is allowed | Boolean | false
-| quarkus.messaging.nats.streams.[stream-name].allow-batched | Whether batched publish is allowed | Boolean | false
-| quarkus.messaging.nats.streams.[stream-name].persist-mode | The persist mode used by the server when storing messages | Default or Async | Default
-| quarkus.messaging.nats.streams.[stream-name].metadata.[key] | Application-defined metadata for the stream | Map<String, String> |
-|======
+Each entry in the `quarkus.messaging.nats.streams` map is created (if absent). Its `name` defaults to the map key. `subjects` is optional, since a mirror stream (configured with `mirror.name`) has none. In a mirror or source, `source-name` defaults to `name` and `start-sequence` to 0. `sealed` is deprecated: a stream cannot be created sealed, so it has no effect and setting it logs a warning.
+
+`duplicate-window` sets how long the server remembers message ids to detect duplicate publishes. Zero, or no value,
+does not disable duplicate checking: the window is then left to the server, which defaults it to two minutes (or to
+the stream's `max-age`, if that is shorter).
 
 === Consumer configuration
 
-Unlike streams, consumers are configured as a single, flat map under `quarkus.messaging.nats.consumers`, each entry naming the `stream` it is bound to; a channel then references a pre-configured consumer by name via `mp.messaging.incoming.[channel-name].consumer`. Consumers are pull-based when only `pull-options` (or nothing) is set; `push-options` is used by consumers created outside of a regular incoming channel (for example the internal request/reply reply consumer).
-
-.NATS JetStream Consumer configuration
-[cols="4",options="header"]
-|======
-| Property Name | Description | Type | Default Value
-| quarkus.messaging.nats.consumers.[consumer-name].stream | The name of the stream this consumer is bound to | String |
-| quarkus.messaging.nats.consumers.[consumer-name].name | The name of the consumer | String |
-| quarkus.messaging.nats.consumers.[consumer-name].durable | Set to true if the consumer should be durable | Boolean | false
-| quarkus.messaging.nats.consumers.[consumer-name].description | Description of the consumer | String |
-| quarkus.messaging.nats.consumers.[consumer-name].filter-subject | A subject that overlaps with the subjects bound to the stream to filter delivery to subscribers. Cannot be used together with `filter-subjects` | String |
-| quarkus.messaging.nats.consumers.[consumer-name].filter-subjects | A comma separated list of subjects that overlap with the subjects bound to the stream to filter delivery to subscribers. Cannot be used together with `filter-subject` | String |
-| quarkus.messaging.nats.consumers.[consumer-name].deliver-policy | The point in the stream to receive messages from | All, Last, New, ByStartSequence, ByStartTime or LastPerSubject | All
-| quarkus.messaging.nats.consumers.[consumer-name].start-sequence | Used with the `ByStartSequence` deliver policy | Long | 0
-| quarkus.messaging.nats.consumers.[consumer-name].start-time | Used with the `ByStartTime` deliver policy | ZonedDateTime |
-| quarkus.messaging.nats.consumers.[consumer-name].acknowledge-wait | The duration the server will wait for an ack for any individual message once it has been delivered to a consumer. If an ack is not received in time, the message will be redelivered | Duration |
-| quarkus.messaging.nats.consumers.[consumer-name].inactive-threshold | Duration that instructs the server to clean up the consumer once inactive for that long | Duration |
-| quarkus.messaging.nats.consumers.[consumer-name].max-acknowledge-pending | The maximum number of messages, without an acknowledgement, that can be outstanding | Long |
-| quarkus.messaging.nats.consumers.[consumer-name].max-deliver | The maximum number of times a specific message delivery will be attempted | Long |
-| quarkus.messaging.nats.consumers.[consumer-name].backoff | A comma separated list of durations controlling the re-delivery of messages on acknowledgement timeout | List of Duration |
-| quarkus.messaging.nats.consumers.[consumer-name].replay-policy | Whether messages are replayed at the original publish rate (`Original`) or as fast as possible (`Instant`) | Instant or Original | Instant
-| quarkus.messaging.nats.consumers.[consumer-name].replicas | The number of replicas for the consumer's state. Defaults to inheriting the number of replicas from the stream | Integer |
-| quarkus.messaging.nats.consumers.[consumer-name].memory-storage | If set, forces the consumer state to be kept in memory rather than inherit the storage type of the stream | Boolean | false
-| quarkus.messaging.nats.consumers.[consumer-name].sample-frequency | The percentage of acknowledgements to sample for observability, e.g. `30` or `30%` | String |
-| quarkus.messaging.nats.consumers.[consumer-name].headers-only | Delivers only the headers of messages, not the bodies | Boolean | false
-| quarkus.messaging.nats.consumers.[consumer-name].pause-until | The time until the consumer is paused | ZonedDateTime |
-| quarkus.messaging.nats.consumers.[consumer-name].metadata.[key] | Application-defined metadata for the consumer | Map<String, String> |
-| quarkus.messaging.nats.consumers.[consumer-name].pull-options.max-waiting | The number of pulls that can be outstanding on this pull consumer | Long |
-| quarkus.messaging.nats.consumers.[consumer-name].pull-options.max-expires | The max expire time the server allows on pull requests | Duration |
-| quarkus.messaging.nats.consumers.[consumer-name].pull-options.max-batch | The maximum batch size a single pull request can make | Long |
-| quarkus.messaging.nats.consumers.[consumer-name].pull-options.max-bytes | The maximum total bytes that can be requested in a given batch | Long |
-| quarkus.messaging.nats.consumers.[consumer-name].push-options.deliver-subject | The subject messages are pushed to | String |
-| quarkus.messaging.nats.consumers.[consumer-name].push-options.deliver-group | The optional deliver (queue) group to join | String |
-| quarkus.messaging.nats.consumers.[consumer-name].push-options.flow-control | Enables per-subscription flow control using a sliding-window protocol | Boolean | false
-| quarkus.messaging.nats.consumers.[consumer-name].push-options.idle-heartbeat | If set, the server regularly sends a status message while there are no new messages to send, so the client knows the service is still up | Duration |
-| quarkus.messaging.nats.consumers.[consumer-name].push-options.rate-limit | Used to throttle the delivery of messages to the consumer, in bits per second | Long |
-|======
+Unlike streams, consumers are configured as a single, flat map under `quarkus.messaging.nats.consumers`, each entry naming the `stream` it is bound to; a channel then references a pre-configured consumer by name via `mp.messaging.incoming.[channel-name].consumer`. Consumers are pull-based when only `pull-options` (or nothing) is set; `push-options` is used by consumers created outside of a regular incoming channel (for example the internal request/reply reply consumer). The `name` of a consumer defaults to its map key. A consumer that is not `durable` may be deleted by the server when it is inactive, so a warning is logged when one is created from configuration.
 
 At the channel level, `mp.messaging.incoming.[channel-name]` always binds to the consumer by name as a *pull* consumer (see the "Channel configuration" section below); `push-options` only applies to consumers created directly through the `Client` API, such as the request/reply reply consumer.
 
@@ -529,8 +516,16 @@ At the channel level, `mp.messaging.incoming.[channel-name]` always binds to the
 | mp.messaging.outgoing.[channel-name].stream | The stream to publish messages to | String |
 | mp.messaging.outgoing.[channel-name].subject | The subject, or NATS subject pattern (`*` and `>` wildcards), to publish messages to. A subject set per message through `PublishHeaders` must match the pattern, and the pattern must be covered by a subject of the stream | String |
 | mp.messaging.outgoing.[channel-name].retry-backoff | The retry backoff in milliseconds for retrying failed publishes | Long | 10000
+| mp.messaging.outgoing.[channel-name].max-inflight | The maximum number of messages published concurrently. With `1`, each message is stored before the next is published, so messages are stored in the order they are sent. A higher value allows concurrent publishing, and messages may then be stored out of order | Integer | 1
+| mp.messaging.outgoing.[channel-name].reply.route | Whether a message carrying the reply subject of an incoming request (the `message.reply-subject` header, carried over from the incoming message) is published to that reply subject instead of the channel subject. Set it to `false` on a channel that forwards messages produced from requests | Boolean | true
 | mp.messaging.outgoing.[channel-name].datasource | The name of the datasource (as configured under `quarkus.messaging.nats.data-sources`) to use | String | default
 |======
+
+NOTE: An `@Incoming`/`@Outgoing` method that processes a request and forwards its result, rather than replying to it, carries the request's reply subject over to its result. Set `reply.route=false` on its outgoing channel so that the result is published to the channel's own `subject` and not to the requestor.
+
+An outgoing channel reports not ready when a publish fails, and ready again once its stream and subject are verified or a later publish succeeds. A message sent after the application has started shutting down is nacked rather than published.
+
+NOTE: Since 4.0.3, outgoing channels store messages in the order they are sent by default. Earlier versions published up to 256 messages concurrently, so messages could be stored out of order. To trade ordering for throughput, set `max-inflight` above `1`.
 
 .Publisher processor attributes (incoming channels)
 [cols="4",options="header"]
@@ -540,68 +535,32 @@ At the channel level, `mp.messaging.incoming.[channel-name]` always binds to the
 | mp.messaging.incoming.[channel-name].consumer | The name of the pre-configured consumer to bind to (see the "Consumer configuration" section above) | String |
 | mp.messaging.incoming.[channel-name].batch-size | The number of messages pulled per fetch request | Integer | 100
 | mp.messaging.incoming.[channel-name].timeout | The timeout in milliseconds for pulling messages | Long | 1000
-| mp.messaging.incoming.[channel-name].retry-backoff | The retry backoff in milliseconds for retrying the subscription after a failure | Long | 10000
+| mp.messaging.incoming.[channel-name].retry-backoff | The initial retry backoff in milliseconds for retrying the subscription after a failure. The backoff doubles with every consecutive failure, and starts again from this value once the subscription is healthy | Long | 10000
+| mp.messaging.incoming.[channel-name].retry-max-backoff | The maximum retry backoff in milliseconds: however many consecutive failures the subscription has had, it is retried after at most this long | Long | 300000
+| mp.messaging.incoming.[channel-name].ack-mode | How received messages are acknowledged: `sync` completes `ack()` once the server has confirmed the acknowledgement, so a completed acknowledgement means the message will not be redelivered; `async` completes it without waiting for the server (fire-and-forget), saving one round trip per message at the risk of a lost acknowledgement causing a redelivery | String | sync
 | mp.messaging.incoming.[channel-name].payload-type | The class name of the payload type | String |
+| mp.messaging.incoming.[channel-name].failure-strategy | What to do with a message the application nacks, or whose payload type cannot be resolved: `nak` redelivers it, `term` terminates it, `fail` naks it and fails the channel (see "Failure handling") | String | nak
 | mp.messaging.incoming.[channel-name].datasource | The name of the datasource (as configured under `quarkus.messaging.nats.data-sources`) to use | String | default
 |======
 
+NOTE: Since 4.0.3 acknowledgements are synchronous by default (`ack-mode=sync`), which adds one round trip to the
+server per received message compared with earlier versions. Set `ack-mode=async` on an incoming channel to restore
+the previous fire-and-forget acknowledgements.
+
 === Key/Value Store configuration
 
-Each entry in the `quarkus.messaging.nats.key-values` map is created (if absent) with `[bucket-name]` as its map key; `bucket-name` must be set explicitly and is conventionally the same value as `[bucket-name]`.
-
-.NATS Key/Value Store configuration
-[cols="4",options="header"]
-|======
-| Property Name | Description | Type | Default Value
-| quarkus.messaging.nats.key-values.[bucket-name].bucket-name | The name of the bucket | String |
-| quarkus.messaging.nats.key-values.[bucket-name].description | Description of the Key/Value store | String |
-| quarkus.messaging.nats.key-values.[bucket-name].storage-type | The storage type | File or Memory | File
-| quarkus.messaging.nats.key-values.[bucket-name].max-bucket-size | The maximum number of bytes for this bucket | Long |
-| quarkus.messaging.nats.key-values.[bucket-name].maximum-value-size | The maximum size for an individual value in the bucket | Integer |
-| quarkus.messaging.nats.key-values.[bucket-name].max-history-per-key | The maximum amount of history for any one key, from 1 to 64 inclusive. Includes the current value | Integer | 64
-| quarkus.messaging.nats.key-values.[bucket-name].ttl | The maximum age for a value in this bucket | Duration |
-| quarkus.messaging.nats.key-values.[bucket-name].limit-marker-ttl | The limit marker TTL | Duration |
-| quarkus.messaging.nats.key-values.[bucket-name].replicas | The number of replicas for this bucket | Integer | 1
-| quarkus.messaging.nats.key-values.[bucket-name].compression | Whether to use compression | Boolean | false
-| quarkus.messaging.nats.key-values.[bucket-name].republish | Republish configuration, as a nested group (`.source`, `.destination`, `.headers-only`) | Group |
-| quarkus.messaging.nats.key-values.[bucket-name].placement | Placement directives to consider when placing replicas of this bucket, as a nested group (`.cluster`, `.tags`); random placement when unset | Group |
-| quarkus.messaging.nats.key-values.[bucket-name].mirror | Configures this bucket to mirror another bucket/stream; same shape as the stream's `mirror` | Group |
-| quarkus.messaging.nats.key-values.[bucket-name].sources.[n] | Sources this bucket from one or more other buckets/streams; same shape as the stream's `sources` | List of Group |
-| quarkus.messaging.nats.key-values.[bucket-name].metadata.[key] | Application-defined metadata for the bucket | Map<String, String> |
-|======
+Each entry in the `quarkus.messaging.nats.key-values` map is created (if absent). Its `bucket-name` defaults to the map key.
 
 === Object Store configuration
 
-Each entry in the `quarkus.messaging.nats.object-stores` map is created (if absent) with `[bucket-name]` as its map key; `bucket-name` must be set explicitly and is conventionally the same value as `[bucket-name]`.
+Each entry in the `quarkus.messaging.nats.object-stores` map is created (if absent). Its `bucket-name` defaults to the map key.
 
-.NATS Object Store configuration
-[cols="4",options="header"]
-|======
-| Property Name | Description | Type | Default Value
-| quarkus.messaging.nats.object-stores.[bucket-name].bucket-name | The name of the bucket | String |
-| quarkus.messaging.nats.object-stores.[bucket-name].description | Description of the object store | String |
-| quarkus.messaging.nats.object-stores.[bucket-name].storage-type | The storage type | File or Memory | File
-| quarkus.messaging.nats.object-stores.[bucket-name].max-bucket-size | The maximum number of bytes for this bucket | Long |
-| quarkus.messaging.nats.object-stores.[bucket-name].ttl | The maximum age for a value in this bucket | Duration |
-| quarkus.messaging.nats.object-stores.[bucket-name].replicas | The number of replicas for this bucket | Integer | 1
-| quarkus.messaging.nats.object-stores.[bucket-name].compression | Whether to use compression | Boolean | false
-| quarkus.messaging.nats.object-stores.[bucket-name].placement | Placement directives to consider when placing replicas of this bucket, as a nested group (`.cluster`, `.tags`); random placement when unset | Group |
-| quarkus.messaging.nats.object-stores.[bucket-name].metadata.[key] | Application-defined metadata for the bucket | Map<String, String> |
-|======
+=== Dev Services configuration
 
-=== Dev service configuration
-
-[cols="4",options="header"]
-|======
-| Property Name | Description | Type | Default Value
-| quarkus.messaging.nats.devservices.port | Fixed port the dev service will listen to | Integer |
-| quarkus.messaging.nats.devservices.image-name | The image to use | String | nats:2.11
-| quarkus.messaging.nats.devservices.shared | Indicates if the NATS JetStream broker managed by Quarkus Dev Services is shared | Boolean | true
-| quarkus.messaging.nats.devservices.service-name | This property is used when you need multiple shared NATS JetStream brokers. | String | nats
-| quarkus.messaging.nats.devservices.enabled | If Dev Services for NATS JetStream has been explicitly enabled or disabled | Boolean | true
-| quarkus.messaging.nats.devservices.tls-configuration.certificate-file | The absolute path to the PEM certificate file | String |
-| quarkus.messaging.nats.devservices.tls-configuration.key-file | The absolute path to the PEM key file | String |
-|======
+Dev Services start a NATS server container in dev and test mode when
+`quarkus.messaging.nats.connection.servers` is not set. They are
+configured under `quarkus.messaging.nats.devservices`; the default image is `nats:2.15`, and can be changed with
+`quarkus.messaging.nats.devservices.image-name`.
 
 [[extension-configuration-reference]]
 === Configuration reference

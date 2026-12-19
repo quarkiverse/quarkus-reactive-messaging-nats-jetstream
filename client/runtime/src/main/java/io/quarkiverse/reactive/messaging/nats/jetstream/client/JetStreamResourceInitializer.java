@@ -21,12 +21,11 @@ import io.quarkiverse.reactive.messaging.nats.jetstream.client.store.configurati
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.store.configuration.ObjectStoreConfiguration;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.stream.configuration.StreamConfiguration;
 import io.quarkus.runtime.StartupEvent;
-import io.smallrye.common.annotation.Identifier;
 import lombok.extern.jbosslog.JBossLog;
 
 /**
- * Configures the JetStream resources (streams, consumers, key-values, object stores) declared for the default
- * datasource and every named datasource on application startup.
+ * Connects the {@link Client} of the default datasource and of every named datasource on application startup, and
+ * configures the JetStream resources (streams, consumers, key-values, object stores) declared for them.
  * <p>
  * Observes {@link StartupEvent} with a priority just before {@link Interceptor.Priority#LIBRARY_BEFORE}, the priority
  * SmallRye Reactive Messaging wires its channels at when it is present, so every resource exists before a channel
@@ -44,13 +43,24 @@ public class JetStreamResourceInitializer {
     }
 
     void onStart(@Observes @Priority(Interceptor.Priority.LIBRARY_BEFORE - 1) StartupEvent event) {
-        addJetstreamResources(DEFAULT_DATASOURCE, configuration);
+        // An application using only named datasources leaves the default datasource without a connection
+        if (Datasources.hasConnection(configuration) || Datasources.hasResources(configuration)) {
+            addJetstreamResources(DEFAULT_DATASOURCE, configuration);
+        }
         configuration.namedDatasource().forEach(this::addJetstreamResources);
     }
 
     private void addJetstreamResources(String datasource, DataSourceConfiguration configuration) {
+        final var client = Datasources.client(clients, datasource);
         try {
-            final var client = clients.select(Identifier.Literal.of(datasource)).get();
+            // the bean is a client proxy: calling it creates, and so connects, the client now, on this thread and
+            // context, rather than on its first use
+            client.connectionStatus();
+        } catch (Exception failure) {
+            throw new RuntimeException(String.format("Failed to connect the JetStream client of datasource %s: %s",
+                    datasource, failure.getMessage()), failure);
+        }
+        try {
             addStreamsIfAbsent(client, configuration.streams().values());
             addConsumersIfAbsent(client, configuration.consumers().values());
             addKeyValuesIfAbsent(client, configuration.keyValues().values());
@@ -68,6 +78,10 @@ public class JetStreamResourceInitializer {
 
     private void addConsumerIfAbsent(@NonNull Client client, @NonNull String stream,
             @NonNull ConsumerConfiguration configuration) {
+        if (!configuration.durable()) {
+            log.warnf("Consumer %s on stream %s is not durable: the server may delete it when it is inactive. "
+                    + "Set durable=true to keep it", configuration.name(), stream);
+        }
         try {
             client.consumerManagement(stream).addIfAbsent(configuration).await().indefinitely();
         } catch (Exception e) {
@@ -76,11 +90,16 @@ public class JetStreamResourceInitializer {
         }
     }
 
-    private void addStreamsIfAbsent(@NonNull Client client, @NonNull Collection<StreamConfiguration> streams) {
+    private void addStreamsIfAbsent(@NonNull Client client, @NonNull Collection<? extends StreamConfiguration> streams) {
         streams.forEach(configuration -> addStreamIfAbsent(client, configuration));
     }
 
+    @SuppressWarnings("removal")
     private void addStreamIfAbsent(@NonNull Client client, @NonNull StreamConfiguration configuration) {
+        if (configuration.sealed()) {
+            log.warnf("The sealed setting of stream %s is deprecated and has no effect: a stream cannot be created sealed",
+                    configuration.name());
+        }
         try {
             client.streamManagement().addIfAbsent(configuration).await().indefinitely();
         } catch (Exception e) {

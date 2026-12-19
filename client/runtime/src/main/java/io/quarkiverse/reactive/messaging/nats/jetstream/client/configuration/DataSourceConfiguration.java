@@ -1,11 +1,9 @@
 package io.quarkiverse.reactive.messaging.nats.jetstream.client.configuration;
 
 import java.util.Map;
-import java.util.Optional;
 
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.store.configuration.KeyValueConfiguration;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.store.configuration.ObjectStoreConfiguration;
-import io.quarkiverse.reactive.messaging.nats.jetstream.client.stream.configuration.StreamConfiguration;
 
 /**
  * Defines the configuration for a datasource. This interface provides access to configurations
@@ -19,20 +17,21 @@ public interface DataSourceConfiguration {
      * credentials, SSL settings, connection timeouts, and other parameters required
      * to establish and manage a connection to the NATS server.
      *
-     * @return an {@link Optional} containing the {@link ConnectionConfiguration} for the datasource,
-     *         or an empty {@link Optional} if no connection configuration is defined.
+     * @return the {@link ConnectionConfiguration} for the datasource
      */
     ConnectionConfiguration connection();
 
     /**
-     * The configuration of the thread pool owned by the client of the datasource, used for publishing messages.
+     * The configuration of the thread pool owned by the client of the datasource. All blocking calls of the
+     * client run on it: publishing, {@code next} and {@code fetch}, and managing streams, consumers, key-value stores
+     * and object stores.
      */
     ThreadPoolConfiguration threadPool();
 
     /**
-     * The stream configurations. The map key is the name of the stream.
+     * The stream configurations. The name of a stream defaults to its map key.
      */
-    Map<String, StreamConfiguration> streams();
+    Map<String, StreamConfigurationProperties> streams();
 
     /**
      * Retrieves a map containing the consumer configurations for a datasource.
@@ -40,12 +39,12 @@ public interface DataSourceConfiguration {
      * instances of {@link Consumer}, which provide details about each consumer's
      * configuration and associated stream.
      *
-     * @return a map where the key is the consumer name and the value is the corresponding {@link Consumer}
+     * @return a map where the key is the default consumer name and the value is the corresponding {@link Consumer}
      */
     Map<String, Consumer> consumers();
 
     /**
-     * The key value configurations. The map key is the bucket name of the key value.
+     * The key value configurations. The bucket name of a key value defaults to its map key.
      */
     Map<String, KeyValueConfiguration> keyValues();
 
@@ -55,7 +54,7 @@ public interface DataSourceConfiguration {
      * are instances of {@link ObjectStoreConfiguration}, which define the details
      * for each object store's setup and behavior.
      *
-     * @return a map where the key is the name of the object store and the value
+     * @return a map where the key is the default bucket name of the object store and the value
      *         is the corresponding {@link ObjectStoreConfiguration}.
      */
     Map<String, ObjectStoreConfiguration> objectStores();
