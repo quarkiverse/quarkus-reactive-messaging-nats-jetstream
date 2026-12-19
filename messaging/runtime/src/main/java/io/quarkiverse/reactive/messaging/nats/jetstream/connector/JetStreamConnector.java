@@ -15,6 +15,7 @@ import org.eclipse.microprofile.reactive.messaging.Message;
 import org.eclipse.microprofile.reactive.messaging.spi.Connector;
 import org.eclipse.microprofile.reactive.messaging.spi.ConnectorFactory;
 
+import io.quarkiverse.reactive.messaging.nats.jetstream.connector.configuration.ChannelNames;
 import io.quarkiverse.reactive.messaging.nats.jetstream.connector.processors.MessageProcessor;
 import io.quarkiverse.reactive.messaging.nats.jetstream.connector.processors.MessagePublisherProcessor;
 import io.quarkiverse.reactive.messaging.nats.jetstream.connector.processors.MessageSubscriberProcessor;
@@ -38,7 +39,7 @@ import io.smallrye.reactive.messaging.providers.helpers.CDIUtils;
 @ConnectorAttribute(name = "retry-max-backoff", description = "The maximum retry backoff in milliseconds for retrying the subscription of an incoming channel after a failure. The backoff doubles with every consecutive failure up to this maximum, and starts again from retry-backoff once the subscription is healthy", direction = INCOMING, type = "Long", defaultValue = "300000")
 @ConnectorAttribute(name = "ack-mode", description = "How received messages are acknowledged: 'sync' completes the acknowledgement once the server has confirmed it, 'async' does not wait for the server (fire-and-forget)", direction = INCOMING, type = "String", defaultValue = "sync")
 @ConnectorAttribute(name = "max-inflight", description = "The maximum number of messages published concurrently. The default of 1 stores messages in the order they are sent; a higher value allows concurrent publishing, and messages may then be stored out of order", direction = OUTGOING, type = "int", defaultValue = "1")
-@ConnectorAttribute(name = "failure-strategy", description = "What to do with a message the application nacks: 'nak' redelivers it, 'term' terminates it, 'fail' naks it and fails the channel. With 'fail', a message that cannot be deserialized, or whose payload type cannot be resolved, also fails the channel; otherwise it is terminated", direction = INCOMING, type = "String", defaultValue = "nak")
+@ConnectorAttribute(name = "failure-strategy", description = "What to do with a message the application nacks, or whose payload type cannot be resolved: 'nak' redelivers it, 'term' terminates it, 'fail' naks it and fails the channel. A message that cannot be deserialized is always terminated; with 'fail' it also fails the channel", direction = INCOMING, type = "String", defaultValue = "nak")
 @ConnectorAttribute(name = "datasource", description = "The name of the datasource", direction = INCOMING_AND_OUTGOING, type = "String")
 @ConnectorAttribute(name = "reply.subject", description = "The subject on which replies are expected when using JetStreamRequestReply. Defaults to the channel subject with '.replies' appended.", direction = OUTGOING, type = "String")
 @ConnectorAttribute(name = "reply.route", description = "Whether a message carrying the reply subject of an incoming Request/reply request (for example the result of an @Incoming/@Outgoing method) is published to that reply subject instead of the channel subject. Set it to false on a channel that forwards messages produced from requests rather than replying to them", direction = OUTGOING, type = "boolean", defaultValue = "true")
@@ -103,7 +104,7 @@ public class JetStreamConnector implements InboundConnector, OutboundConnector, 
     private static <P> P processor(Instance<P> processors, String channel, String direction) {
         final var instance = CDIUtils.getInstanceById(processors, channel);
         if (instance.isUnsatisfied()) {
-            final var configuredChannel = channel.contains("$") ? channel.substring(0, channel.lastIndexOf('$')) : channel;
+            final var configuredChannel = ChannelNames.configured(channel);
             throw new IllegalStateException(String.format(
                     "Unknown channel: %s. Channels are discovered at build time from the mp.messaging.%s.%s.connector=%s "
                             + "property, so a channel configured only at runtime (for example through environment variables or "

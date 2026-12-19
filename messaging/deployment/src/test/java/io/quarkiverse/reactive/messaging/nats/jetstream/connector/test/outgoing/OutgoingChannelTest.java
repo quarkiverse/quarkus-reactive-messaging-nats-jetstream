@@ -44,7 +44,7 @@ public class OutgoingChannelTest {
 
     @BeforeEach
     void ready() {
-        Readiness.awaitReady("ordered", "concurrent", "failing");
+        Readiness.awaitReady("ordered", "concurrent", "failing", "limited");
     }
 
     @Test
@@ -112,6 +112,46 @@ public class OutgoingChannelTest {
         }
 
         awaitChannel("failing", true);
+    }
+
+    @Test
+    void readinessFollowsThePublishOutcomeWhenTheStreamAndSubjectExist() throws Exception {
+        assertThat(send(emitters.limited(), "first").get(TIMEOUT.toSeconds(), TimeUnit.SECONDS)).isNull();
+        // The stream is full and discards new messages
+        assertThat(send(emitters.limited(), "rejected").get(TIMEOUT.toSeconds(), TimeUnit.SECONDS)).isNotNull();
+        awaitChannel("limited", false);
+
+        // Verifying the stream and subject (which exist) must not report the channel ready again
+        Thread.sleep(2000);
+        assertThat(channelReady("limited")).isFalse();
+
+        client.streamManagement().purge("outgoing-limited").await().atMost(TIMEOUT);
+        assertThat(send(emitters.limited(), "after").get(TIMEOUT.toSeconds(), TimeUnit.SECONDS)).isNull();
+        awaitChannel("limited", true);
+    }
+
+    /**
+     * @return completes with null when the message was acknowledged, or with the failure it was nacked with
+     */
+    private static CompletableFuture<Throwable> send(org.eclipse.microprofile.reactive.messaging.Emitter<String> emitter,
+            String payload) {
+        final var outcome = new CompletableFuture<Throwable>();
+        emitter.send(Message.of(payload)
+                .withAck(() -> {
+                    outcome.complete(null);
+                    return CompletableFuture.completedFuture(null);
+                })
+                .withNack(failure -> {
+                    outcome.complete(failure);
+                    return CompletableFuture.completedFuture(null);
+                }));
+        return outcome;
+    }
+
+    private static boolean channelReady(String channel) {
+        final List<Map<String, Object>> data = given().when().get("/q/health/ready").jsonPath().getList("checks.data");
+        return data.stream().anyMatch(entry -> entry != null && entry.containsKey(channel)
+                && String.valueOf(entry.get(channel)).startsWith("[OK]"));
     }
 
     private static void awaitChannel(String channel, boolean ready) {

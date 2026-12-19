@@ -23,13 +23,9 @@ import org.testcontainers.shaded.org.awaitility.Awaitility;
 
 import io.nats.client.JetStreamOptions;
 import io.nats.client.KeyValueOptions;
-import io.quarkiverse.reactive.messaging.nats.jetstream.client.configuration.ClientConfiguration;
-import io.quarkiverse.reactive.messaging.nats.jetstream.client.configuration.ConnectionConfigurationMapper;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.AcknowledgeMetadata;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.Message;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.Metadata;
-import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.Serializer;
-import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.tracing.TracerFactory;
 import io.quarkus.test.QuarkusExtensionTest;
 import io.smallrye.common.vertx.VertxContext;
 import io.vertx.core.internal.ContextInternal;
@@ -46,10 +42,13 @@ public class ClientLifecycleTest {
 
     @RegisterExtension
     static final QuarkusExtensionTest config = new QuarkusExtensionTest()
-            .setArchiveProducer(() -> ShrinkWrap.create(JavaArchive.class).addClass(LogCapture.class))
+            .setArchiveProducer(() -> ShrinkWrap.create(JavaArchive.class).addClasses(LogCapture.class, SecondClients.class))
             .overrideConfigKey("quarkus.messaging.nats.streams.lifecycle.name", STREAM)
             .overrideConfigKey("quarkus.messaging.nats.streams.lifecycle.subjects", "lifecycle.>")
             .overrideConfigKey("quarkus.messaging.nats.streams.lifecycle.storage-type", "memory")
+            .overrideConfigKey("quarkus.messaging.nats.consumers.lifecycle-reader.stream", STREAM)
+            .overrideConfigKey("quarkus.messaging.nats.consumers.lifecycle-reader.filter-subject", "lifecycle.ack")
+            .overrideConfigKey("quarkus.messaging.nats.consumers.lifecycle-reader.durable", "true")
             .overrideConfigKey(
                     "quarkus.log.category.\"io.quarkiverse.reactive.messaging.nats.jetstream.client.connection\".level",
                     "DEBUG");
@@ -60,19 +59,10 @@ public class ClientLifecycleTest {
     Client client;
 
     @Inject
+    SecondClients secondClients;
+
+    @Inject
     Vertx vertx;
-
-    @Inject
-    TracerFactory tracerFactory;
-
-    @Inject
-    Serializer serializer;
-
-    @Inject
-    ClientConfiguration clientConfiguration;
-
-    @Inject
-    ConnectionConfigurationMapper connectionConfigurationMapper;
 
     @Test
     void resultsAreNotDeliveredOnTheContextOfTheRequestThatCreatedTheClient() throws Exception {
@@ -81,7 +71,7 @@ public class ClientLifecycleTest {
         final var created = new CompletableFuture<Client>();
         requestContext.runOnContext(ignored -> {
             try {
-                created.complete(createClient());
+                created.complete(secondClients.create());
             } catch (Throwable failure) {
                 created.completeExceptionally(failure);
             }
@@ -101,7 +91,7 @@ public class ClientLifecycleTest {
         final var count = 200;
         final var nacked = new AtomicInteger();
         final var results = new ArrayList<CompletableFuture<Message<String>>>();
-        final var closingClient = createClient();
+        final var closingClient = secondClients.create();
         final var before = lastSequence();
         for (int i = 0; i < count; i++) {
             final var message = Message.of("drain-" + i, Metadata.of(),
@@ -122,11 +112,41 @@ public class ClientLifecycleTest {
     }
 
     @Test
+    void messagesTakenBeforeCloseCanBeAcknowledgedWhileClosing() throws Exception {
+        client.publish(Message.of("held"), STREAM, "lifecycle.ack").await().atMost(TIMEOUT);
+        final var closingClient = secondClients.create();
+        final var held = closingClient.<String> fetch(STREAM, "lifecycle-reader", Duration.ofSeconds(1), 1, String.class)
+                .collect().first().await().atMost(TIMEOUT);
+        assertThat(held.getPayload()).isEqualTo("held");
+        // A fetch still waiting for messages keeps work in flight while the client closes
+        final var waiting = closingClient.<String> fetch(STREAM, "lifecycle-reader", Duration.ofSeconds(3), 1, String.class)
+                .collect().asList().subscribeAsCompletionStage();
+        Thread.sleep(200);
+
+        final var closed = CompletableFuture.runAsync(() -> {
+            try {
+                closingClient.close();
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        Thread.sleep(500);
+        assertThat(closed).isNotDone();
+
+        held.ack().toCompletableFuture().get(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+        closed.get(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+        assertThat(waiting.toCompletableFuture().get(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS)).isEmpty();
+        final var reader = client.consumerManagement(STREAM).consumer("lifecycle-reader").await().atMost(TIMEOUT);
+        assertThat(reader.acknowledgePending()).isZero();
+        assertThat(reader.ackFloor().streamSequence()).isEqualTo(reader.delivered().streamSequence());
+    }
+
+    @Test
     void eachConnectionEventIsLoggedOnce() throws Exception {
         final var connectedBefore = count("Connected to NATS server");
         final var closedBefore = count("Connection closed");
 
-        createClient().close();
+        secondClients.create().close();
 
         Awaitility.await().atMost(TIMEOUT).until(() -> count("Connection closed") > closedBefore);
         Thread.sleep(500);
@@ -185,9 +205,4 @@ public class ClientLifecycleTest {
         return LOGS.messages(level);
     }
 
-    private Client createClient() {
-        final var configuration = connectionConfigurationMapper.map(clientConfiguration.connection());
-        return new VertxClientFactory(vertx, tracerFactory).create(configuration, clientConfiguration.threadPool(),
-                serializer);
-    }
 }

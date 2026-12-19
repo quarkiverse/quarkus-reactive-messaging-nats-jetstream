@@ -114,16 +114,14 @@ class PublisherImpl implements Publisher {
     }
 
     private <T> @NonNull String subject(@NonNull final Message<T> message, @NonNull final String subject) {
-        final var explicit = message.getMetadata(PublishHeaders.class).flatMap(PublishHeaders::subject);
-        if (explicit.isEmpty()) {
-            // Replier auto-routing: a reply flowing from an incoming channel carries the requestor's advertised reply
-            // subject; it wins over the channel-configured subject (which may only be a prefix).
-            final var replySubject = message.getMetadata(MessageHeaders.class).flatMap(MessageHeaders::replySubject);
-            if (replySubject.isPresent()) {
-                return replySubject.get();
-            }
+        // Replier auto-routing, as in 4.0.2: a reply flowing from an incoming channel carries the requestor's advertised
+        // reply subject; it wins over a subject set in the publish headers and over the channel-configured subject
+        // (which may only be a prefix). An outgoing channel opts out with reply.route=false.
+        final var replySubject = message.getMetadata(MessageHeaders.class).flatMap(MessageHeaders::replySubject);
+        if (replySubject.isPresent()) {
+            return replySubject.get();
         }
-        final var result = explicit.orElse(subject);
+        final var result = message.getMetadata(PublishHeaders.class).flatMap(PublishHeaders::subject).orElse(subject);
         if (!Subjects.matches(subject, result)) {
             throw new IllegalArgumentException(
                     String.format("Subject %s does not match the subject pattern %s", result, subject));

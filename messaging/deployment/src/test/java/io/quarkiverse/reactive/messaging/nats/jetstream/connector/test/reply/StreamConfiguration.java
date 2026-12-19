@@ -94,8 +94,8 @@ public class StreamConfiguration
     }
 
     @Override
-    public @NonNull Optional<Set<String>> configuredSubjects() {
-        return Optional.of(Set.of("missing-req", "missing.replies"));
+    public @NonNull Set<String> subjects() {
+        return Set.of("missing-req", "missing.replies");
     }
 
     @Override

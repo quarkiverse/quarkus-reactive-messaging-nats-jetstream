@@ -2,15 +2,16 @@ package io.quarkiverse.reactive.messaging.nats.jetstream.connector.processors;
 
 import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 import org.eclipse.microprofile.reactive.messaging.Message;
 import org.jspecify.annotations.NonNull;
-import org.jspecify.annotations.Nullable;
 
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.Client;
+import io.quarkiverse.reactive.messaging.nats.jetstream.client.consumer.PayloadTypeException;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.consumer.ReceiveFailureHandler;
 import io.quarkiverse.reactive.messaging.nats.jetstream.connector.configuration.ChannelConfiguration;
 import io.quarkiverse.reactive.messaging.nats.jetstream.connector.configuration.ConsumerChannelConfiguration;
@@ -28,6 +29,7 @@ public class MessagePublisherProcessor<T> implements MessageProcessor {
     private final AtomicInteger consecutiveFailures;
     private volatile boolean stopped;
     private volatile boolean failed;
+    private volatile long subscribedAt;
 
     public MessagePublisherProcessor(@NonNull final ConsumerChannelConfiguration channelConfiguration,
             @NonNull final Client client) {
@@ -70,10 +72,14 @@ public class MessagePublisherProcessor<T> implements MessageProcessor {
         return Multi.createFrom().deferred(() -> verifyConsumer().onItem().transformToMulti(consumer -> {
             health.set(new Health(true,
                     String.format("Publish processor healthy for channel: %s", channelConfiguration.name())));
-            consecutiveFailures.set(0);
+            subscribedAt = System.nanoTime();
             return subscribe();
         }))
-                .onItem().invoke(() -> log.debugf("Received message from channel: %s", channelConfiguration.name()))
+                .onItem().invoke(() -> {
+                    // a received message shows that the subscription is healthy
+                    consecutiveFailures.set(0);
+                    log.debugf("Received message from channel: %s", channelConfiguration.name());
+                })
                 .onFailure().invoke(failure -> {
                     log.errorf(failure, "An error occurred with message: %s", failure.getMessage());
                     if (failure instanceof ChannelFailedException) {
@@ -91,11 +97,19 @@ public class MessagePublisherProcessor<T> implements MessageProcessor {
     /**
      * Retries after a backoff that doubles with every consecutive failure, starting from {@code retry-backoff} and
      * capped by {@code retry-max-backoff}. The count of consecutive failures is reset once the subscription is
-     * healthy again, so a channel resumes promptly after each transient failure however many it has had before.
+     * healthy again, so a channel resumes promptly after each transient failure however many it has had before. The
+     * subscription counts as healthy once it received a message, or when it ran for at least {@code retry-max-backoff}
+     * before failing; finding the consumer is not enough, since binding to it or fetching from it may still fail.
      */
     private Uni<Integer> retry(Throwable failure) {
         if (stopped || failure instanceof ChannelFailedException) {
             return Uni.createFrom().failure(failure);
+        }
+        final var started = subscribedAt;
+        subscribedAt = 0;
+        if (started != 0 && Duration.ofNanos(System.nanoTime() - started)
+                .compareTo(channelConfiguration.getRetryMaxBackoff()) >= 0) {
+            consecutiveFailures.set(0);
         }
         final var attempt = consecutiveFailures.getAndIncrement();
         final var backoff = backoff(attempt);
@@ -127,20 +141,17 @@ public class MessagePublisherProcessor<T> implements MessageProcessor {
 
     /**
      * Subscribes to the consumer. With the {@link FailureStrategy#FAIL} failure strategy, a message the application
-     * nacks, or one that cannot be deserialized, is nacked and fails the returned stream with a
-     * {@link ChannelFailedException}, which is not retried. Otherwise a message that cannot be deserialized is terminated.
+     * nacks is nacked and fails the returned stream with a {@link ChannelFailedException}, which is not retried. A
+     * message whose payload type cannot be resolved goes through the failure strategy like a message the application
+     * nacks. A message that cannot be deserialized is terminated, and with {@link FailureStrategy#FAIL} also fails the
+     * channel.
      */
     private Multi<Message<T>> subscribe() {
         final var channelFailure = new CompletableFuture<Void>();
         final Consumer<Throwable> failChannel = reason -> channelFailure
                 .completeExceptionally(new ChannelFailedException(channelConfiguration.name(), reason));
         final var failureStrategy = channelConfiguration.failureStrategy();
-        final var messages = failureStrategy == FailureStrategy.FAIL
-                ? subscribe((message, failure) -> {
-                    message.nack(failure);
-                    failChannel.accept(failure);
-                })
-                : subscribe(null);
+        final var messages = subscribe(onReceiveFailure(failureStrategy, failChannel));
         final Multi<Message<T>> failures = Uni.createFrom().completionStage(channelFailure)
                 .onItem().transformToMulti(ignored -> Multi.createFrom().empty());
         // the failures stream ends with the messages, so that the merged stream ends with them too
@@ -151,19 +162,42 @@ public class MessagePublisherProcessor<T> implements MessageProcessor {
                 failures);
     }
 
+    private ReceiveFailureHandler onReceiveFailure(FailureStrategy failureStrategy, Consumer<Throwable> failChannel) {
+        return (message, failure) -> {
+            final CompletionStage<Void> handled;
+            if (failure instanceof PayloadTypeException) {
+                // the message may be fine for a receiver that allows or knows its type
+                log.warnf("Failed to resolve the payload type of a message on channel %s, applying failure "
+                        + "strategy %s: %s", channelConfiguration.name(), failureStrategy, failure.getMessage());
+                handled = Messages.incoming(message, channelConfiguration.ackMode(), failureStrategy, failChannel)
+                        .nack(failure);
+            } else {
+                // redelivering a message that cannot be deserialized would fail again
+                log.warnf(failure, "Terminating a message on channel %s, it could not be deserialized: %s",
+                        channelConfiguration.name(), failure.getMessage());
+                final var terminated = message.term(failure);
+                handled = failureStrategy == FailureStrategy.FAIL
+                        ? terminated.whenComplete((ignored, termFailure) -> failChannel.accept(failure))
+                        : terminated;
+            }
+            handled.whenComplete((ignored, handleFailure) -> {
+                if (handleFailure != null) {
+                    log.warnf(handleFailure, "Failed to settle an undeliverable message on channel %s: %s",
+                            channelConfiguration.name(), handleFailure.getMessage());
+                }
+            });
+        };
+    }
+
     private Multi<io.quarkiverse.reactive.messaging.nats.jetstream.client.message.Message<T>> subscribe(
-            @Nullable ReceiveFailureHandler onFailure) {
+            @NonNull ReceiveFailureHandler onFailure) {
         final var stream = channelConfiguration.stream();
         final var consumer = channelConfiguration.getConsumer();
         final var timeout = channelConfiguration.timeout();
         final var batchSize = channelConfiguration.batchSize();
         return channelConfiguration.<T> payloadType()
-                .map(payloadType -> onFailure == null
-                        ? client.subscribe(stream, consumer, timeout, batchSize, payloadType)
-                        : client.subscribe(stream, consumer, timeout, batchSize, payloadType, onFailure))
-                .orElseGet(() -> onFailure == null
-                        ? client.<T> subscribe(stream, consumer, timeout, batchSize)
-                        : client.<T> subscribe(stream, consumer, timeout, batchSize, onFailure));
+                .map(payloadType -> client.subscribe(stream, consumer, timeout, batchSize, payloadType, onFailure))
+                .orElseGet(() -> client.<T> subscribe(stream, consumer, timeout, batchSize, onFailure));
     }
 
     /**

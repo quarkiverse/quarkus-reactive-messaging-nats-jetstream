@@ -25,6 +25,10 @@ public class OutgoingEmitters {
     @Channel("stopping")
     Emitter<String> stopping;
 
+    @Inject
+    @Channel("limited")
+    Emitter<String> limited;
+
     public Emitter<String> ordered() {
         return ordered;
     }
@@ -35,6 +39,10 @@ public class OutgoingEmitters {
 
     public Emitter<String> failing() {
         return failing;
+    }
+
+    public Emitter<String> limited() {
+        return limited;
     }
 
     public Emitter<String> stopping() {

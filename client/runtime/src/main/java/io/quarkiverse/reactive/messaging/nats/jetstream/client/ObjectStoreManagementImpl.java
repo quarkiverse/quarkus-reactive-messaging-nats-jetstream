@@ -50,7 +50,7 @@ class ObjectStoreManagementImpl implements ObjectStoreManagement {
         return objectStoreManagement()
                 .chain(objectStoreManagement -> Uni.createFrom()
                         .item(Unchecked.supplier(() -> objectStoreManagement.getStatus(bucketName))))
-                .onFailure(ConfigurationDrift::isStreamNotFound).recoverWithNull();
+                .onFailure(ApiErrors::isStreamNotFound).recoverWithNull();
     }
 
     private static void warnIfDifferent(@NonNull final ObjectStoreConfiguration configuration,

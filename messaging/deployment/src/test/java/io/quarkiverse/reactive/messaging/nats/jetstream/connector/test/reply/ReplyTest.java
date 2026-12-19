@@ -21,6 +21,8 @@ import io.quarkus.test.QuarkusExtensionTest;
 import io.restassured.filter.log.RequestLoggingFilter;
 import io.restassured.filter.log.ResponseLoggingFilter;
 import io.restassured.parsing.Parser;
+import io.restassured.response.ExtractableResponse;
+import io.restassured.response.Response;
 
 class ReplyTest {
 
@@ -230,22 +232,8 @@ class ReplyTest {
     }
 
     @Test
-    void unreadableReplyIsDroppedAndReplySubscriptionKeepsWorking() throws Exception {
-        final var result = new CompletableFuture<String>();
-        final var thread = new Thread(() -> {
-            try {
-                final var response = given().post("/rr/reset").then().extract();
-                if (response.statusCode() == 200) {
-                    result.complete(response.body().asString());
-                } else {
-                    result.completeExceptionally(new AssertionError("expected 200 but was " + response.statusCode() + ": "
-                            + response.asString()));
-                }
-            } catch (RuntimeException e) {
-                result.completeExceptionally(e);
-            }
-        }, "request-reset");
-        thread.start();
+    void unreadableReplyFailsItsRequestPromptlyAndReplySubscriptionKeepsWorking() throws Exception {
+        final var unread = request("/rr/reset");
 
         // The request is waiting for its reply (configured timeout 15 s) and its reply consumer exists
         await().atMost(5, TimeUnit.SECONDS)
@@ -253,13 +241,24 @@ class ReplyTest {
         await().atMost(5, TimeUnit.SECONDS)
                 .until(() -> "1".equals(get("/rr/reply-consumers/rr-reply-requests-reset").asString()));
 
-        // A reply that cannot be deserialized is terminated by the client; the reply subscription and the request go on
+        // A reply that cannot be deserialized fails its request right away, not after the reply timeout
         given().post("/rr/reset/break").then().statusCode(200);
+        final var failure = unread.get(5, TimeUnit.SECONDS);
+        assertEquals(500, failure.statusCode());
+        assertTrue(failure.body().asString().contains("cannot be read"), failure.body().asString());
+
+        // The reply subscription goes on: the next request receives its reply
+        final var next = request("/rr/reset");
+        await().atMost(5, TimeUnit.SECONDS)
+                .until(() -> Integer.valueOf(1).equals(get("/rr/pending").as(Map.class).get("reset")));
         given().post("/rr/reset/reply").then().statusCode(200);
 
-        assertEquals("echo:hello-reset", result.get(5, TimeUnit.SECONDS));
+        assertEquals("echo:hello-reset", next.get(5, TimeUnit.SECONDS).body().asString());
         given().get("/rr/reply-consumers/rr-reply-requests-reset").then().statusCode(200).body(equalTo("1"));
         given().get("/rr/pending").then().statusCode(200).body("reset", equalTo(0));
     }
 
+    private static CompletableFuture<ExtractableResponse<Response>> request(String path) {
+        return CompletableFuture.supplyAsync(() -> given().post(path).then().extract());
+    }
 }

@@ -64,7 +64,7 @@ class StreamManagementImpl implements StreamManagement {
 
     @Override
     public @NonNull Uni<Stream> addSubject(@NonNull final String stream, @NonNull final String subject) {
-        return streamInfo(stream)
+        return lookUpStream(stream)
                 .chain(streamInfo -> addSubject(streamInfo, subject))
                 .onFailure().transform(StreamManagementException::new)
                 .runSubscriptionOn(threadPool())
@@ -73,7 +73,7 @@ class StreamManagementImpl implements StreamManagement {
 
     @Override
     public @NonNull Uni<Stream> removeSubject(@NonNull final String stream, @NonNull final String subject) {
-        return streamInfo(stream)
+        return lookUpStream(stream)
                 .chain(streamInfo -> removeSubject(streamInfo, subject))
                 .onFailure().transform(StreamManagementException::new)
                 .runSubscriptionOn(threadPool())
@@ -82,7 +82,7 @@ class StreamManagementImpl implements StreamManagement {
 
     @Override
     public @NonNull Uni<Stream> addIfAbsent(@NonNull StreamConfiguration configuration) {
-        return existingStreamInfo(configuration.name())
+        return streamInfoIfExists(configuration.name())
                 .onItem().ifNotNull().invoke(existing -> warnIfDifferent(configuration, existing.getConfiguration()))
                 .onItem().ifNotNull().transform(Stream::of)
                 .onItem().ifNull().switchTo(() -> addStream(configuration))
@@ -139,21 +139,24 @@ class StreamManagementImpl implements StreamManagement {
     /**
      * Looks the stream up by name, without leaving the calling thread.
      */
-    private @NonNull Uni<StreamInfo> getStreamInfo(@NonNull final String stream) {
+    private @NonNull Uni<StreamInfo> lookUpStreamInfo(@NonNull final String stream) {
         return jetStreamManagement()
                 .chain(jetStreamManagement -> Uni.createFrom()
                         .item(Unchecked.supplier(() -> jetStreamManagement.getStreamInfo(stream))));
     }
 
-    private @NonNull Uni<Stream> streamInfo(@NonNull final String stream) {
-        return getStreamInfo(stream).map(Stream::of);
+    /**
+     * Looks the stream up by name, without leaving the calling thread, failing when it does not exist.
+     */
+    private @NonNull Uni<Stream> lookUpStream(@NonNull final String stream) {
+        return lookUpStreamInfo(stream).map(Stream::of);
     }
 
     /**
      * Looks the stream up by name, emitting null when it does not exist.
      */
-    private @NonNull Uni<StreamInfo> existingStreamInfo(@NonNull final String stream) {
-        return getStreamInfo(stream).onFailure(ConfigurationDrift::isStreamNotFound).recoverWithNull();
+    private @NonNull Uni<StreamInfo> streamInfoIfExists(@NonNull final String stream) {
+        return lookUpStreamInfo(stream).onFailure(ApiErrors::isStreamNotFound).recoverWithNull();
     }
 
     private static void warnIfDifferent(@NonNull final StreamConfiguration configuration,

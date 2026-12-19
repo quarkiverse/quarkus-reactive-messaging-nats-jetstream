@@ -239,6 +239,42 @@ means unlimited. `tls-configuration-name` names a TLS configuration in the Quark
 hostname is verified against its certificate unless that TLS configuration sets
 `hostname-verification-algorithm=NONE`.
 
+`drain-timeout` (default `10s`) bounds closing the client at shutdown: in-flight publishes, fetches and
+acknowledgements get at most half of it to finish (the client's thread pool keeps accepting work meanwhile, so
+messages in flight can still be acknowledged), and the connection is drained with the rest before it is closed.
+
+==== Connection errors
+
+The errors and connection events of a datasource's connection are logged at warn level. To handle them yourself,
+provide an `io.nats.client.ErrorListener` CDI bean qualified with the datasource's identifier (`default` for the
+default datasource):
+
+[source,java]
+----
+import jakarta.enterprise.context.ApplicationScoped;
+
+import io.nats.client.Connection;
+import io.nats.client.ErrorListener;
+import io.smallrye.common.annotation.Identifier;
+
+@ApplicationScoped
+@Identifier("default")
+public class ConnectionErrors implements ErrorListener {
+
+    @Override
+    public void errorOccurred(Connection connection, String error) {
+        // report the error
+    }
+
+    @Override
+    public void exceptionOccurred(Connection connection, Exception exception) {
+        // report the exception
+    }
+}
+----
+
+The `connection.error-listener` property is deprecated: setting it has no effect apart from a warning at startup.
+
 === Thread pool
 
 Every datasource's `Client` owns a thread pool, shut down when the client is closed. The blocking calls of the client

@@ -15,13 +15,19 @@ import io.quarkiverse.reactive.messaging.nats.jetstream.client.consumer.configur
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.consumer.configuration.ReplayPolicy;
 
 /**
- * An ephemeral push consumer receiving the messages of one subject published after it is created.
+ * An ephemeral push consumer receiving the messages of one subject published after it is created, optionally with an
+ * idle heartbeat.
  */
 public record PushConsumerConfiguration(@NonNull String name,
         @NonNull String subject,
-        @NonNull String deliverSubject)
+        @NonNull String deliverSubject,
+        @NonNull Optional<Duration> idleHeartbeat)
         implements
             io.quarkiverse.reactive.messaging.nats.jetstream.client.consumer.configuration.ConsumerConfiguration {
+
+    public PushConsumerConfiguration(@NonNull String name, @NonNull String subject, @NonNull String deliverSubject) {
+        this(name, subject, deliverSubject, Optional.empty());
+    }
 
     @Override
     public @NonNull String name() {
@@ -143,7 +149,7 @@ public record PushConsumerConfiguration(@NonNull String name,
 
             @Override
             public @NonNull Optional<Duration> idleHeartbeat() {
-                return Optional.empty();
+                return idleHeartbeat;
             }
 
             @Override

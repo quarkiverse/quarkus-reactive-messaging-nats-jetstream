@@ -1,6 +1,7 @@
 package io.quarkiverse.reactive.messaging.nats.jetstream.client;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -20,6 +21,7 @@ import org.testcontainers.shaded.org.awaitility.Awaitility;
 
 import io.nats.client.impl.Headers;
 import io.nats.client.impl.NatsMessage;
+import io.quarkiverse.reactive.messaging.nats.jetstream.client.consumer.SubscriptionException;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.Message;
 import io.quarkus.test.QuarkusExtensionTest;
 import io.smallrye.mutiny.Uni;
@@ -81,6 +83,22 @@ public class ReceiveFailureTest {
         } finally {
             subscription.cancel();
         }
+    }
+
+    @Test
+    void nextFailsOnAnUndeserializableMessageAndTerminatesIt() {
+        final var subject = subject();
+        final var consumer = consumer(subject);
+        publish(Message.of("not json".getBytes(StandardCharsets.UTF_8)), subject);
+        publish(Message.of(new Data("2")), subject);
+
+        assertThatThrownBy(() -> client.next(STREAM, consumer, TIMEOUT, Data.class).await().atMost(TIMEOUT))
+                .isInstanceOf(SubscriptionException.class);
+
+        final var next = client.next(STREAM, consumer, TIMEOUT, Data.class).await().atMost(TIMEOUT);
+        assertThat(next.getPayload()).isEqualTo(new Data("2"));
+        ack(next);
+        assertNothingPending(consumer);
     }
 
     @Test

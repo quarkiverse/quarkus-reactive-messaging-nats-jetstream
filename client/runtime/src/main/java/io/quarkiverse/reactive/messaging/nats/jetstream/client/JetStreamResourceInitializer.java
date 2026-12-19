@@ -90,7 +90,7 @@ public class JetStreamResourceInitializer {
         }
     }
 
-    private void addStreamsIfAbsent(@NonNull Client client, @NonNull Collection<StreamConfiguration> streams) {
+    private void addStreamsIfAbsent(@NonNull Client client, @NonNull Collection<? extends StreamConfiguration> streams) {
         streams.forEach(configuration -> addStreamIfAbsent(client, configuration));
     }
 

@@ -22,7 +22,9 @@ public interface Consumer {
      * @param consumer the name of the consumer associated with the stream; must not be null
      * @param timeout the duration within which the next message must be received; must not be null
      * @return a {@link Uni} that resolves to the next {@link Message} if available, or an empty result if no message is
-     *         received within the timeout
+     *         received within the timeout. If the next message cannot be deserialized, or its payload type cannot be
+     *         resolved, it is terminated and the {@code Uni} fails with a {@link SubscriptionException} caused by the
+     *         failure.
      */
     @NonNull
     <T> Uni<Message<T>> next(@NonNull String stream, @NonNull String consumer, @NonNull Duration timeout);
@@ -35,7 +37,9 @@ public interface Consumer {
      * @param timeout the duration within which the next message must be received; must not be null
      * @param clazz the class type of the message payload; must not be null
      * @return a {@link Uni} that resolves to the next {@link Message} of the specified type if available,
-     *         or an empty result if no message is received within the timeout
+     *         or an empty result if no message is received within the timeout. If the next message cannot be
+     *         deserialized, it is terminated and the {@code Uni} fails with a {@link SubscriptionException} caused by
+     *         the failure.
      */
     @NonNull
     <T> Uni<Message<T>> next(@NonNull String stream, @NonNull String consumer, @NonNull Duration timeout,
@@ -82,8 +86,6 @@ public interface Consumer {
     /**
      * Subscribes to a stream using the specified consumer, continuously receiving messages in batches.
      * This method supports deserialization of message payloads into the specified class type.
-     * When the consumer has an idle heartbeat and its heartbeats are missed, the {@code Multi} fails with a
-     * {@link SubscriptionException} caused by a {@link HeartbeatAlarmException}.
      *
      * @param stream the name of the stream to subscribe to; must not be null
      * @param consumer the name of the consumer associated with the subscription; must not be null
@@ -108,10 +110,15 @@ public interface Consumer {
      * @param batchSize the maximum number of messages to receive in each batch
      * @param onFailure handles messages that cannot be delivered; must not be null
      * @return a {@link Multi} emitting {@link Message} instances retrieved from the stream
+     * @throws UnsupportedOperationException unless implemented: a default method, so that implementations written
+     *         before it was added keep compiling
      */
     @NonNull
-    <T> Multi<Message<T>> subscribe(@NonNull String stream, @NonNull String consumer, @NonNull Duration timeout, int batchSize,
-            @NonNull ReceiveFailureHandler onFailure);
+    default <T> Multi<Message<T>> subscribe(@NonNull String stream, @NonNull String consumer, @NonNull Duration timeout,
+            int batchSize, @NonNull ReceiveFailureHandler onFailure) {
+        throw new UnsupportedOperationException("subscribe with a ReceiveFailureHandler is not supported by "
+                + getClass().getName());
+    }
 
     /**
      * Subscribes to a stream and consumer, continuously receiving messages in batches, like
@@ -125,15 +132,18 @@ public interface Consumer {
      * @param clazz the class type of the message payload; must not be null
      * @param onFailure handles messages that cannot be delivered; must not be null
      * @return a {@code Multi} emitting {@code Message} instances of the specified type retrieved from the stream
+     * @throws UnsupportedOperationException unless implemented: a default method, so that implementations written
+     *         before it was added keep compiling
      */
     @NonNull
-    <T> Multi<Message<T>> subscribe(@NonNull String stream, @NonNull String consumer, @NonNull Duration timeout, int batchSize,
-            @NonNull Class<T> clazz, @NonNull ReceiveFailureHandler onFailure);
+    default <T> Multi<Message<T>> subscribe(@NonNull String stream, @NonNull String consumer, @NonNull Duration timeout,
+            int batchSize, @NonNull Class<T> clazz, @NonNull ReceiveFailureHandler onFailure) {
+        throw new UnsupportedOperationException("subscribe with a ReceiveFailureHandler is not supported by "
+                + getClass().getName());
+    }
 
     /**
      * Subscribes to a stream and consumer, continuously receiving messages pushed by the server.
-     * When the consumer has an idle heartbeat and its heartbeats are missed, the {@code Multi} fails with a
-     * {@link SubscriptionException} caused by a {@link HeartbeatAlarmException}.
      *
      * @param stream the name of the stream to subscribe to; must not be null
      * @param consumer the name of the consumer associated with the subscription; must not be null
@@ -141,6 +151,29 @@ public interface Consumer {
      */
     @NonNull
     <T> Multi<Message<T>> subscribe(@NonNull String stream, @NonNull String consumer);
+
+    /**
+     * Subscribes to a stream and consumer, continuously receiving messages pushed by the server, like
+     * {@link #subscribe(String, String)}, but fails when the consumer stops delivering: when the consumer has an idle
+     * heartbeat and its heartbeats are missed (for example because the server removed the consumer while the connection
+     * was down), the {@code Multi} fails with a {@link SubscriptionException} caused by a
+     * {@link HeartbeatAlarmException}, so that the subscriber can set up a new consumer. A message that cannot be
+     * delivered, because its payload cannot be deserialized or its payload type cannot be resolved, is handed to the
+     * given handler.
+     *
+     * @param stream the name of the stream to subscribe to; must not be null
+     * @param consumer the name of the consumer associated with the subscription; must not be null
+     * @param onFailure handles messages that cannot be delivered; must not be null
+     * @return a {@link Multi} emitting {@link Message} instances retrieved from the stream
+     * @throws UnsupportedOperationException unless implemented: a default method, so that implementations written
+     *         before it was added keep compiling
+     */
+    @NonNull
+    default <T> Multi<Message<T>> subscribeFailingOnMissedHeartbeats(@NonNull String stream, @NonNull String consumer,
+            @NonNull ReceiveFailureHandler onFailure) {
+        throw new UnsupportedOperationException("subscribeFailingOnMissedHeartbeats is not supported by "
+                + getClass().getName());
+    }
 
     /**
      * Subscribes to a stream using the specified consumer, continuously receiving messages pushed by the server.
