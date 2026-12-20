@@ -207,16 +207,21 @@ class NatsClientProcessor {
     }
 
     /**
-     * The payload types a received message may name in its type header: every package of the application's classes
-     * (with its subpackages) and the configured {@code quarkus.messaging.nats.allowed-payload-types}.
+     * The payload types a received message may name in its type header: the application's classes and the configured
+     * {@code quarkus.messaging.nats.allowed-payload-types}. The package of an application class is allowed with its
+     * subpackages when it has at least two segments ({@code com.acme}); in a shallower package ({@code com}, or the
+     * default package) only the application's classes themselves are allowed, so that an application class does not
+     * allow a broad prefix such as {@code com.*}.
      */
     private String[] allowedPayloadTypes(ApplicationIndexBuildItem applicationIndex,
             ClientBuildTimeConfiguration configuration) {
         final Set<String> allowed = new TreeSet<>();
         for (ClassInfo classInfo : applicationIndex.getIndex().getKnownClasses()) {
             final var packageName = classInfo.name().packagePrefix();
-            if (packageName != null && !packageName.isEmpty()) {
+            if (packageName != null && packageName.contains(".")) {
                 allowed.add(packageName + ".*");
+            } else {
+                allowed.add(classInfo.name().toString());
             }
         }
         configuration.allowedPayloadTypes().ifPresent(allowed::addAll);

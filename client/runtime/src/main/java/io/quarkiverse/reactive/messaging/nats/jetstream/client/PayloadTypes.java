@@ -10,7 +10,7 @@ import org.jspecify.annotations.NonNull;
 /**
  * Resolves the payload class named by a received message's payload type header, for receives that are not given a
  * payload class. Whoever can publish to a subject controls that header, so only allowed classes are resolved: a fixed
- * set of JDK value and collection types, and the classes and packages given (the application's packages and
+ * set of JDK value and collection types, and the classes and packages given (the application's classes and packages and
  * {@code quarkus.messaging.nats.allowed-payload-types}). An entry ending in {@code .*} allows a package and its
  * subpackages; any other entry allows the class of that name.
  */

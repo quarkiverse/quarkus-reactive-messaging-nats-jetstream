@@ -180,6 +180,30 @@ fully-qualified class name of a class that implements
 quarkus.messaging.nats.serializer=com.example.MySerializer
 ----
 
+[[payload-type-header]]
+=== Payload type header
+
+A published message carries the class name of its payload in the `message.type` header. A receive without a payload
+type (an incoming channel without `payload-type`, or a `Client` receive without a class) uses the header to choose the
+class to deserialize into. Since whoever can publish to a subject controls that header, only these classes are used:
+
+- JDK value and collection types (such as `String`, `Long`, `UUID`, `ArrayList` and `HashMap`)
+- the application's classes. The package of an application class is allowed with its subpackages when it has at least
+two segments (`com.acme.*` for `com.acme.Order`); in a shallower package (`com`, or the default package) only the
+application's classes themselves are allowed
+- the classes and packages listed in the build-time property `quarkus.messaging.nats.allowed-payload-types`
+
+[source,properties]
+----
+quarkus.messaging.nats.allowed-payload-types=com.example.shared.Order,com.example.events.*
+----
+
+IMPORTANT: Upgrading from 4.0.2: the header was honoured for any class before. Payload classes outside the
+application archive, such as classes from a sibling module or a library jar, must now be listed in
+`quarkus.messaging.nats.allowed-payload-types`, or be given as the receive's payload type. Otherwise a message naming
+such a class is not delivered: an incoming channel applies its `failure-strategy` to it (`nak` by default, so it is
+redelivered until the consumer's `max-deliver`), and the `Client` API terminates it.
+
 == Open Telemetry Tracing
 To use Open Telemetry tracing, add the `quarkus-opentelemetry` dependency. Spans follow the
 https://opentelemetry.io/docs/specs/semconv/messaging/messaging-spans/[OpenTelemetry messaging semantic conventions]

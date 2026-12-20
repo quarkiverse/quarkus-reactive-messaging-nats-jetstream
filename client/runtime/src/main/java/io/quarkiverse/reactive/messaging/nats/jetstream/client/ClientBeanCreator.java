@@ -35,7 +35,7 @@ public class ClientBeanCreator implements BeanCreator<Client> {
     public static final String DATASOURCE_PARAM = "datasource";
     /**
      * The class names and package wildcards ({@code com.acme.*}) for which the payload type header of received messages
-     * is honoured, on top of the JDK value and collection types: the application's packages and
+     * is honoured, on top of the JDK value and collection types: the application's classes and packages and
      * {@code quarkus.messaging.nats.allowed-payload-types}.
      */
     public static final String ALLOWED_PAYLOAD_TYPES_PARAM = "allowed-payload-types";
