@@ -4,30 +4,32 @@ import static org.awaitility.Awaitility.await;
 
 import java.time.Duration;
 
+import io.nats.client.api.ConsumerConfiguration;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.Client;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.Message;
-import io.quarkiverse.reactive.messaging.nats.jetstream.connector.test.health.RestartableNatsServer;
 
 /**
- * Drives the retry tests: takes NATS down for a while and checks how soon the Incoming channel receives again.
+ * Drives the retry tests: deletes the consumer of the Incoming channel for a while and checks how soon the channel
+ * receives again. Deleting the consumer fails the bound pull subscription and every retry until it is re-created,
+ * unlike restarting NATS, which the client survives by reconnecting.
  */
-record Retry(Client client, ReceivingBean bean, RestartableNatsServer nats) {
+record Retry(Client client, ReceivingBean bean) {
 
-    void outage(Duration duration) {
-        nats.stopServer();
+    void outage(Duration duration) throws Exception {
+        final var jsm = client.nativeConnection().jetStreamManagement();
+        jsm.deleteConsumer("retry-test", "retry-consumer");
         await().pollDelay(duration).atMost(duration.plusSeconds(1)).until(() -> true);
-        nats.startServer();
+        jsm.addOrUpdateConsumer("retry-test", ConsumerConfiguration.builder()
+                .durable("retry-consumer")
+                .filterSubject("retry")
+                .build());
     }
 
     /**
-     * Publishes the payload as soon as the client has reconnected, then waits at most the given time for the
-     * Incoming channel to receive it.
+     * Publishes the payload, then waits at most the given time for the Incoming channel to receive it.
      */
     void awaitReceived(String payload, Duration within) {
-        await().atMost(Duration.ofSeconds(60)).ignoreExceptions().until(() -> {
-            client.publish(Message.of(payload), "retry-test", "retry").await().atMost(Duration.ofSeconds(2));
-            return true;
-        });
+        client.publish(Message.of(payload), "retry-test", "retry").await().atMost(Duration.ofSeconds(5));
         await().atMost(within).until(() -> bean.received().contains(payload));
     }
 }

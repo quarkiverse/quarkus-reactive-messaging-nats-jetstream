@@ -11,9 +11,7 @@ import org.jboss.shrinkwrap.api.spec.JavaArchive;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 
-import io.nats.client.api.ConsumerConfiguration;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.Client;
-import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.Message;
 import io.quarkiverse.reactive.messaging.nats.jetstream.connector.test.Readiness;
 import io.quarkiverse.reactive.messaging.nats.jetstream.connector.test.TestSpanExporter;
 import io.quarkus.test.QuarkusExtensionTest;
@@ -28,7 +26,7 @@ public class IdleRetryBackoffResetTest {
     @RegisterExtension
     static final QuarkusExtensionTest config = new QuarkusExtensionTest().setArchiveProducer(
             () -> ShrinkWrap.create(JavaArchive.class)
-                    .addClasses(TestSpanExporter.class, ReceivingBean.class, Readiness.class))
+                    .addClasses(TestSpanExporter.class, ReceivingBean.class, Retry.class, Readiness.class))
             .withConfigurationResource("application-retry.properties")
             .overrideConfigKey("mp.messaging.incoming.retry.retry-backoff", "500")
             .overrideConfigKey("quarkus.http.test-port", "0");
@@ -41,27 +39,18 @@ public class IdleRetryBackoffResetTest {
 
     @Test
     void resumesPromptlyAfterTwoOutagesWithoutTrafficInBetween() throws Exception {
+        final var retry = new Retry(client, bean);
         Readiness.awaitReady("retry");
 
         // an outage grows the backoff to many times retry-backoff (0.5, 1, 2, 4, 8 seconds, then 16)
-        outage(Duration.ofSeconds(10));
+        retry.outage(Duration.ofSeconds(10));
         Readiness.awaitReady("retry");
         // no traffic: a few pulls complete without messages (timeout 1 second)
         await().pollDelay(Duration.ofSeconds(3)).atMost(Duration.ofSeconds(4)).until(() -> true);
 
         // a second, short outage: the channel retries after about retry-backoff again, not after 16 seconds
-        outage(Duration.ofSeconds(2));
-        client.publish(Message.of("after-second-outage"), "retry-test", "retry").await().atMost(Duration.ofSeconds(5));
-        await().atMost(Duration.ofSeconds(8)).until(() -> bean.received().contains("after-second-outage"));
+        retry.outage(Duration.ofSeconds(2));
+        retry.awaitReceived("after-second-outage", Duration.ofSeconds(8));
     }
 
-    private void outage(Duration duration) throws Exception {
-        final var jsm = client.nativeConnection().jetStreamManagement();
-        jsm.deleteConsumer("retry-test", "retry-consumer");
-        await().pollDelay(duration).atMost(duration.plusSeconds(1)).until(() -> true);
-        jsm.addOrUpdateConsumer("retry-test", ConsumerConfiguration.builder()
-                .durable("retry-consumer")
-                .filterSubject("retry")
-                .build());
-    }
 }
