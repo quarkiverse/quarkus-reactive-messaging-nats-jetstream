@@ -21,6 +21,21 @@ public record ConsumerChannelConfigurationImpl(@NonNull String name,
         @NonNull AcknowledgeMode ackMode,
         @NonNull FailureStrategy failureStrategy) implements ConsumerChannelConfiguration {
 
+    /**
+     * Defaults the settings added after 4.0.2, so that a builder or constructor call written for 4.0.2 keeps working.
+     */
+    public ConsumerChannelConfigurationImpl {
+        if (retryMaxBackoff == null) {
+            retryMaxBackoff = Optional.empty();
+        }
+        if (ackMode == null) {
+            ackMode = AcknowledgeMode.SYNC;
+        }
+        if (failureStrategy == null) {
+            failureStrategy = FailureStrategy.NAK;
+        }
+    }
+
     public ConsumerChannelConfigurationImpl(@NonNull String name,
             @NonNull String stream,
             @NonNull Optional<Duration> retryBackoff,

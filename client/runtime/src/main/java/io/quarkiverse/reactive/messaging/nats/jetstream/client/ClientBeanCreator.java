@@ -13,7 +13,7 @@ import org.jspecify.annotations.NonNull;
 
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.configuration.ClientConfiguration;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.configuration.ConnectionConfigurationMapper;
-import io.quarkiverse.reactive.messaging.nats.jetstream.client.configuration.DataSourceConfiguration;
+import io.quarkiverse.reactive.messaging.nats.jetstream.client.configuration.DataSourceConfigurationProperties;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.connection.ErrorListener;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.Serializer;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.tracing.TracerFactory;
@@ -82,19 +82,19 @@ public class ClientBeanCreator implements BeanCreator<Client> {
 
     @SuppressWarnings("removal")
     private static void warnIfErrorListenerIsConfigured(@NonNull String datasource,
-            @NonNull DataSourceConfiguration configuration) {
-        configuration.connection().errorListener().ifPresent(errorListener -> log.warnf(
+            @NonNull DataSourceConfigurationProperties configuration) {
+        configuration.connectionProperties().configuredErrorListener().ifPresent(errorListener -> log.warnf(
                 "The error-listener setting of datasource %s (%s) is deprecated and has no effect. Provide an "
                         + "io.nats.client.ErrorListener bean qualified with @Identifier(\"%s\") instead.",
                 datasource, errorListener, datasource));
     }
 
-    private @NonNull DataSourceConfiguration dataSourceConfiguration(@NonNull ClientConfiguration configuration,
+    private @NonNull DataSourceConfigurationProperties dataSourceConfiguration(@NonNull ClientConfiguration configuration,
             @NonNull String datasource) {
         if (DEFAULT_DATASOURCE.equals(datasource)) {
             return configuration;
         }
-        return Optional.ofNullable(configuration.namedDatasource().get(datasource))
+        return Optional.ofNullable(configuration.dataSourceProperties().get(datasource))
                 .orElseThrow(() -> new IllegalArgumentException(
                         "Connection configuration not configured for datasource: " + datasource));
     }

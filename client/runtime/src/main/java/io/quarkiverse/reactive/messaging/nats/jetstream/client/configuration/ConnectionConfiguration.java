@@ -6,28 +6,25 @@ import java.util.Optional;
 
 import org.jspecify.annotations.NonNull;
 
+import io.quarkiverse.reactive.messaging.nats.jetstream.client.connection.ErrorListener;
+import io.quarkus.runtime.annotations.ConfigDocIgnore;
 import io.smallrye.config.WithDefault;
-import io.smallrye.config.WithName;
 
+/**
+ * The configuration of the connection of a datasource. In configuration, it is mapped by
+ * {@link ConnectionConfigurationProperties}.
+ */
 public interface ConnectionConfiguration {
 
     /**
      * A list of URI's nats://{host}:{port} to use for establishing the initial connection to the NATS cluster.
-     * A datasource without servers has no connection: the default datasource may be left unconfigured when an
-     * application only uses named datasources.
-     */
-    @NonNull
-    @WithName("servers")
-    Optional<List<String>> configuredServers();
-
-    /**
-     * The servers to connect to, empty when none are configured.
      *
-     * @return the configured servers, or an empty list
+     * @return the servers to connect to, empty when none are configured
      */
-    default @NonNull List<String> servers() {
-        return configuredServers().orElse(List.of());
-    }
+    // In configuration, ConnectionConfigurationProperties maps the servers property; documented there
+    @ConfigDocIgnore
+    @NonNull
+    List<String> servers();
 
     /**
      * The username to connect to the NATS server
@@ -61,24 +58,31 @@ public interface ConnectionConfiguration {
     int maximumReconnects();
 
     /**
-     * Not supported: setting it has no effect apart from a warning at startup. To receive the connection errors of a
-     * datasource, provide an {@code io.nats.client.ErrorListener} CDI bean qualified with
+     * Not supported: always empty in configuration. To receive the connection errors of a datasource, provide an
+     * {@code io.nats.client.ErrorListener} CDI bean qualified with
      * {@code @io.smallrye.common.annotation.Identifier("<datasource>")}, where the default datasource is
      * {@code default}.
      *
+     * @return the error listener
      * @deprecated provide an {@code io.nats.client.ErrorListener} bean qualified with the datasource's identifier
      */
-    @Deprecated(forRemoval = true)
+    // In configuration, ConnectionConfigurationProperties maps the error-listener property; documented there
+    @ConfigDocIgnore
+    @Deprecated(since = "4.0.3", forRemoval = true)
     @NonNull
-    Optional<String> errorListener();
+    Optional<ErrorListener> errorListener();
 
     /**
      * The maximum time closing the client waits, at shutdown, for in-flight publishes and fetches to finish and for
      * the connection to drain before it is closed.
+     *
+     * @return the drain timeout, 10 seconds unless overridden
      */
-    @WithDefault("10s")
-    @NonNull
-    Duration drainTimeout();
+    // In configuration, ConnectionConfigurationProperties maps the drain-timeout property; documented there
+    @ConfigDocIgnore
+    default @NonNull Duration drainTimeout() {
+        return io.quarkiverse.reactive.messaging.nats.jetstream.client.connection.ConnectionConfiguration.DEFAULT_DRAIN_TIMEOUT;
+    }
 
     /**
      * The size in bytes to make buffers for connections

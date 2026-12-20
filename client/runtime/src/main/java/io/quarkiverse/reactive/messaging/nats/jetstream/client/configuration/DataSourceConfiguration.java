@@ -4,10 +4,14 @@ import java.util.Map;
 
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.store.configuration.KeyValueConfiguration;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.store.configuration.ObjectStoreConfiguration;
+import io.quarkiverse.reactive.messaging.nats.jetstream.client.stream.configuration.StreamConfiguration;
+import io.quarkus.runtime.annotations.ConfigDocIgnore;
 
 /**
  * Defines the configuration for a datasource. This interface provides access to configurations
  * related to streams, consumers, key-value buckets, and object stores within a datasource.
+ * <p>
+ * In configuration, a datasource is mapped by {@link DataSourceConfigurationProperties}.
  */
 public interface DataSourceConfiguration {
 
@@ -19,6 +23,8 @@ public interface DataSourceConfiguration {
      *
      * @return the {@link ConnectionConfiguration} for the datasource
      */
+    // In configuration, DataSourceConfigurationProperties maps the connection properties; documented there
+    @ConfigDocIgnore
     ConnectionConfiguration connection();
 
     /**
@@ -31,7 +37,9 @@ public interface DataSourceConfiguration {
     /**
      * The stream configurations. The name of a stream defaults to its map key.
      */
-    Map<String, StreamConfigurationProperties> streams();
+    // In configuration, DataSourceConfigurationProperties maps the streams; documented there
+    @ConfigDocIgnore
+    Map<String, StreamConfiguration> streams();
 
     /**
      * Retrieves a map containing the consumer configurations for a datasource.
