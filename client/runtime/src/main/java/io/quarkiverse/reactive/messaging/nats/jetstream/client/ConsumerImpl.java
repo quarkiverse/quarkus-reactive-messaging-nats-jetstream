@@ -376,12 +376,14 @@ class ConsumerImpl implements Consumer {
             @NonNull final NativeConsumerContext consumerContext, @NonNull final Duration timeout) {
         return Uni.createFrom().emitter(emitter -> {
             try {
+                // resolved before the message is taken, so that a failing lookup cannot lose a taken message
+                final var consumerConfiguration = consumerConfiguration(consumerContext);
                 final var message = consumerContext.next(timeout);
                 if (message != null) {
                     emitter.complete(io.quarkiverse.reactive.messaging.nats.jetstream.client.message.Message.of(
                             NativeMessage.of(message),
                             context,
-                            consumerConfiguration(consumerContext)));
+                            consumerConfiguration));
                 } else if (connection().getStatus() == Connection.Status.CLOSED) {
                     // the NATS client returns no message when it cannot pull because the connection is closed
                     emitter.fail(new IllegalStateException("Connection closed"));
@@ -399,8 +401,8 @@ class ConsumerImpl implements Consumer {
     }
 
     /**
-     * The consumer's configuration from the information the consumer context looked up when it was created, so that no
-     * server round trip is made after a message was taken.
+     * The consumer's configuration from the information the consumer context looked up when it was created. It is only
+     * asked from the server when the context has none, and always before a message is taken.
      */
     private @NonNull ConsumerConfiguration consumerConfiguration(@NonNull final NativeConsumerContext consumerContext)
             throws Exception {
