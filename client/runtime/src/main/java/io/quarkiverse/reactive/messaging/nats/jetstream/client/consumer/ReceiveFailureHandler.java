@@ -24,4 +24,12 @@ public interface ReceiveFailureHandler {
      * @param failure why the message cannot be delivered; must not be null
      */
     void handle(@NonNull Message<byte[]> message, @NonNull Throwable failure);
+
+    /**
+     * Called by a pull {@code subscribe} each time a pull completed without error, also when it returned no messages,
+     * which shows that the subscription is healthy. Called on the receiving thread, so it must not block. Does nothing
+     * by default.
+     */
+    default void pulled() {
+    }
 }

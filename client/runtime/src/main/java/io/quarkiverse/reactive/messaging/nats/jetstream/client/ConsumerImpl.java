@@ -189,7 +189,8 @@ class ConsumerImpl implements Consumer {
                             .uni(() -> Uni.createFrom().item(42).runSubscriptionOn(executorService))
                             .whilst(v -> true)
                             .onItem()
-                            .transformToMultiAndConcatenate(v -> fetch(subscription, timeout, batchSize, undelivered)));
+                            .transformToMultiAndConcatenate(v -> fetch(subscription, timeout, batchSize, undelivered)
+                                    .onCompletion().invoke(() -> pulled(onFailure))));
             return undelivered.track(receive(messages, processTracer, deserializer, undelivered.settling(onFailure))
                     .emitOn(this::runOnContext))
                     .onTermination().invoke(executorService::shutdown);
@@ -273,6 +274,14 @@ class ConsumerImpl implements Consumer {
                         log.warnf(termFailure, "Failed to terminate %s: %s", description, termFailure.getMessage());
                     }
                 });
+    }
+
+    private static void pulled(@NonNull final ReceiveFailureHandler onFailure) {
+        try {
+            onFailure.pulled();
+        } catch (RuntimeException e) {
+            log.warnf(e, "Failed to report a completed pull: %s", e.getMessage());
+        }
     }
 
     private static @NonNull String describe(@NonNull final Message<byte[]> message) {

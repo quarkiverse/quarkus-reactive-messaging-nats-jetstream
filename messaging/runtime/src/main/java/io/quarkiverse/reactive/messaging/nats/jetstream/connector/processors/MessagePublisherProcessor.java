@@ -29,7 +29,6 @@ public class MessagePublisherProcessor<T> implements MessageProcessor {
     private final AtomicInteger consecutiveFailures;
     private volatile boolean stopped;
     private volatile boolean failed;
-    private volatile long subscribedAt;
 
     public MessagePublisherProcessor(@NonNull final ConsumerChannelConfiguration channelConfiguration,
             @NonNull final Client client) {
@@ -72,7 +71,6 @@ public class MessagePublisherProcessor<T> implements MessageProcessor {
         return Multi.createFrom().deferred(() -> verifyConsumer().onItem().transformToMulti(consumer -> {
             health.set(new Health(true,
                     String.format("Publish processor healthy for channel: %s", channelConfiguration.name())));
-            subscribedAt = System.nanoTime();
             return subscribe();
         }))
                 .onItem().invoke(() -> {
@@ -98,18 +96,12 @@ public class MessagePublisherProcessor<T> implements MessageProcessor {
      * Retries after a backoff that doubles with every consecutive failure, starting from {@code retry-backoff} and
      * capped by {@code retry-max-backoff}. The count of consecutive failures is reset once the subscription is
      * healthy again, so a channel resumes promptly after each transient failure however many it has had before. The
-     * subscription counts as healthy once it received a message, or when it ran for at least {@code retry-max-backoff}
-     * before failing; finding the consumer is not enough, since binding to it or fetching from it may still fail.
+     * subscription counts as healthy once it is bound and a pull completed without error, even without messages, or a
+     * message was received; finding the consumer is not enough, since binding to it or fetching from it may still fail.
      */
     private Uni<Integer> retry(Throwable failure) {
         if (stopped || failure instanceof ChannelFailedException) {
             return Uni.createFrom().failure(failure);
-        }
-        final var started = subscribedAt;
-        subscribedAt = 0;
-        if (started != 0 && Duration.ofNanos(System.nanoTime() - started)
-                .compareTo(channelConfiguration.getRetryMaxBackoff()) >= 0) {
-            consecutiveFailures.set(0);
         }
         final var attempt = consecutiveFailures.getAndIncrement();
         final var backoff = backoff(attempt);
@@ -163,30 +155,45 @@ public class MessagePublisherProcessor<T> implements MessageProcessor {
     }
 
     private ReceiveFailureHandler onReceiveFailure(FailureStrategy failureStrategy, Consumer<Throwable> failChannel) {
-        return (message, failure) -> {
-            final CompletionStage<Void> handled;
-            if (failure instanceof PayloadTypeException) {
-                // the message may be fine for a receiver that allows or knows its type
-                log.warnf("Failed to resolve the payload type of a message on channel %s, applying failure "
-                        + "strategy %s: %s", channelConfiguration.name(), failureStrategy, failure.getMessage());
-                handled = Messages.incoming(message, channelConfiguration.ackMode(), failureStrategy, failChannel)
-                        .nack(failure);
-            } else {
-                // redelivering a message that cannot be deserialized would fail again
-                log.warnf(failure, "Terminating a message on channel %s, it could not be deserialized: %s",
-                        channelConfiguration.name(), failure.getMessage());
-                final var terminated = message.term(failure);
-                handled = failureStrategy == FailureStrategy.FAIL
-                        ? terminated.whenComplete((ignored, termFailure) -> failChannel.accept(failure))
-                        : terminated;
+        return new ReceiveFailureHandler() {
+            @Override
+            public void handle(io.quarkiverse.reactive.messaging.nats.jetstream.client.message.@NonNull Message<byte[]> message,
+                    @NonNull Throwable failure) {
+                onReceiveFailure(message, failure, failureStrategy, failChannel);
             }
-            handled.whenComplete((ignored, handleFailure) -> {
-                if (handleFailure != null) {
-                    log.warnf(handleFailure, "Failed to settle an undeliverable message on channel %s: %s",
-                            channelConfiguration.name(), handleFailure.getMessage());
-                }
-            });
+
+            @Override
+            public void pulled() {
+                // a completed pull shows that the subscription is healthy, also on a channel without traffic
+                consecutiveFailures.set(0);
+            }
         };
+    }
+
+    private void onReceiveFailure(io.quarkiverse.reactive.messaging.nats.jetstream.client.message.Message<byte[]> message,
+            Throwable failure, FailureStrategy failureStrategy, Consumer<Throwable> failChannel) {
+        final CompletionStage<Void> handled;
+        if (failure instanceof PayloadTypeException) {
+            // the message may be fine for a receiver that allows or knows its type
+            log.warnf("Failed to resolve the payload type of a message on channel %s, applying failure "
+                    + "strategy %s: %s", channelConfiguration.name(), failureStrategy, failure.getMessage());
+            handled = Messages.incoming(message, channelConfiguration.ackMode(), failureStrategy, failChannel)
+                    .nack(failure);
+        } else {
+            // redelivering a message that cannot be deserialized would fail again
+            log.warnf(failure, "Terminating a message on channel %s, it could not be deserialized: %s",
+                    channelConfiguration.name(), failure.getMessage());
+            final var terminated = message.term(failure);
+            handled = failureStrategy == FailureStrategy.FAIL
+                    ? terminated.whenComplete((ignored, termFailure) -> failChannel.accept(failure))
+                    : terminated;
+        }
+        handled.whenComplete((ignored, handleFailure) -> {
+            if (handleFailure != null) {
+                log.warnf(handleFailure, "Failed to settle an undeliverable message on channel %s: %s",
+                        channelConfiguration.name(), handleFailure.getMessage());
+            }
+        });
     }
 
     private Multi<io.quarkiverse.reactive.messaging.nats.jetstream.client.message.Message<T>> subscribe(
