@@ -59,6 +59,7 @@ public class JetStreamDevServicesProcessor {
                 .ifPresentOrElse(devServicesResult::produce, () -> devServicesResult
                         .produce(DevServicesResultBuildItem.owned().feature(FEATURE)
                                 .serviceName(devServicesBuildTimeConfiguration.serviceName())
+                                .serviceConfig(devServicesBuildTimeConfiguration)
                                 .startable(
                                         () -> new JetStreamContainer(
                                                 DockerImageName.parse(devServicesBuildTimeConfiguration.imageName()),
