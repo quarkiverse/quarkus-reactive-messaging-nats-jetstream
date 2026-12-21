@@ -46,6 +46,7 @@ public class PublisherChannelConfigurationFactoryImpl implements PublisherChanne
                 .name(channel)
                 .stream(channelConfig.getValue("stream", String.class))
                 .retryBackoff(channelConfig.getOptionalValue("retry-backoff", Long.class).map(Duration::ofMillis))
+                .retryMaxBackoff(channelConfig.getOptionalValue("retry-max-backoff", Long.class).map(Duration::ofMillis))
                 .datasource(channelConfig.getOptionalValue("datasource", String.class))
                 .subject(channelConfig.getValue("subject", String.class))
                 .replySubject(nonBlank(channelConfig.getOptionalValue("reply.subject", String.class)))
@@ -56,6 +57,7 @@ public class PublisherChannelConfigurationFactoryImpl implements PublisherChanne
                         "reply.correlation-id.handler", correlationIdHandlerId))
                 .replyFailureHandler(failureHandlerId.map(
                         id -> resolveHandler(failureHandlers, ReplyFailureHandler.class, channel, "reply.failure.handler", id)))
+                .maxInflight(channelConfig.getOptionalValue("max-inflight", Integer.class).orElse(1))
                 .build();
     }
 
@@ -69,6 +71,7 @@ public class PublisherChannelConfigurationFactoryImpl implements PublisherChanne
                 .stream(channelConfig.getStream()
                         .orElseThrow(() -> new IllegalArgumentException(String.format("Missing stream for channel: %s", name))))
                 .retryBackoff(channelConfig.getRetryBackoff().map(Duration::ofMillis))
+                .retryMaxBackoff(channelConfig.getRetryMaxBackoff().map(Duration::ofMillis))
                 .datasource(channelConfig.getDatasource())
                 .subject(channelConfig.getSubject().orElseThrow(
                         () -> new IllegalArgumentException(String.format("Missing subject for channel: %s", name))))
@@ -81,6 +84,7 @@ public class PublisherChannelConfigurationFactoryImpl implements PublisherChanne
                 .replyFailureHandler(failureHandlerId.map(
                         id -> resolveHandler(failureHandlers, ReplyFailureHandler.class, name,
                                 "reply.failure.handler", id)))
+                .maxInflight(channelConfig.getMaxInflight())
                 .build();
     }
 

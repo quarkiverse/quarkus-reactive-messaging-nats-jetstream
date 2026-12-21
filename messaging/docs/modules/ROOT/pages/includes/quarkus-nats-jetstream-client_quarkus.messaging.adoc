@@ -769,7 +769,7 @@ Environment variable: `+++QUARKUS_MESSAGING_NATS_STREAMS__STREAMS__NO_ACK+++`
 endif::add-copy-button-to-env-var[]
 --
 |boolean
-|`+++true+++`
+|`+++false+++`
 
 a| [[quarkus-nats-jetstream-client_quarkus-messaging-nats-streams-streams-template-owner]] [.property-path]##link:#quarkus-nats-jetstream-client_quarkus-messaging-nats-streams-streams-template-owner[`+++quarkus.messaging.nats.streams."streams".template-owner+++`]##
 ifdef::add-copy-button-to-config-props[]
@@ -1484,27 +1484,6 @@ endif::add-copy-button-to-env-var[]
 --
 |string
 |required icon:exclamation-circle[title=Configuration property is required]
-
-a| [[quarkus-nats-jetstream-client_quarkus-messaging-nats-streams-streams-sealed]] [.property-path]##link:#quarkus-nats-jetstream-client_quarkus-messaging-nats-streams-streams-sealed[`+++quarkus.messaging.nats.streams."streams".sealed+++`]##
-ifdef::add-copy-button-to-config-props[]
-config_property_copy_button:+++quarkus.messaging.nats.streams."streams".sealed+++[]
-endif::add-copy-button-to-config-props[]
-
-
-[.description]
---
-Get the flag indicating if the stream is sealed.
-
-
-ifdef::add-copy-button-to-env-var[]
-Environment variable: env_var_with_copy_button:+++QUARKUS_MESSAGING_NATS_STREAMS__STREAMS__SEALED+++[]
-endif::add-copy-button-to-env-var[]
-ifndef::add-copy-button-to-env-var[]
-Environment variable: `+++QUARKUS_MESSAGING_NATS_STREAMS__STREAMS__SEALED+++`
-endif::add-copy-button-to-env-var[]
---
-|boolean
-|`+++false+++`
 
 a| [[quarkus-nats-jetstream-client_quarkus-messaging-nats-streams-streams-allow-rollup]] [.property-path]##link:#quarkus-nats-jetstream-client_quarkus-messaging-nats-streams-streams-allow-rollup[`+++quarkus.messaging.nats.streams."streams".allow-rollup+++`]##
 ifdef::add-copy-button-to-config-props[]
@@ -3982,7 +3961,7 @@ Environment variable: `+++QUARKUS_MESSAGING_NATS_DATA_SOURCES__NAMED_DATASOURCE_
 endif::add-copy-button-to-env-var[]
 --
 |boolean
-|`+++true+++`
+|`+++false+++`
 
 a| [[quarkus-nats-jetstream-client_quarkus-messaging-nats-data-sources-named-datasource-streams-streams-template-owner]] [.property-path]##link:#quarkus-nats-jetstream-client_quarkus-messaging-nats-data-sources-named-datasource-streams-streams-template-owner[`+++quarkus.messaging.nats.data-sources."named-datasource".streams."streams".template-owner+++`]##
 ifdef::add-copy-button-to-config-props[]
@@ -4697,27 +4676,6 @@ endif::add-copy-button-to-env-var[]
 --
 |string
 |required icon:exclamation-circle[title=Configuration property is required]
-
-a| [[quarkus-nats-jetstream-client_quarkus-messaging-nats-data-sources-named-datasource-streams-streams-sealed]] [.property-path]##link:#quarkus-nats-jetstream-client_quarkus-messaging-nats-data-sources-named-datasource-streams-streams-sealed[`+++quarkus.messaging.nats.data-sources."named-datasource".streams."streams".sealed+++`]##
-ifdef::add-copy-button-to-config-props[]
-config_property_copy_button:+++quarkus.messaging.nats.data-sources."named-datasource".streams."streams".sealed+++[]
-endif::add-copy-button-to-config-props[]
-
-
-[.description]
---
-Get the flag indicating if the stream is sealed.
-
-
-ifdef::add-copy-button-to-env-var[]
-Environment variable: env_var_with_copy_button:+++QUARKUS_MESSAGING_NATS_DATA_SOURCES__NAMED_DATASOURCE__STREAMS__STREAMS__SEALED+++[]
-endif::add-copy-button-to-env-var[]
-ifndef::add-copy-button-to-env-var[]
-Environment variable: `+++QUARKUS_MESSAGING_NATS_DATA_SOURCES__NAMED_DATASOURCE__STREAMS__STREAMS__SEALED+++`
-endif::add-copy-button-to-env-var[]
---
-|boolean
-|`+++false+++`
 
 a| [[quarkus-nats-jetstream-client_quarkus-messaging-nats-data-sources-named-datasource-streams-streams-allow-rollup]] [.property-path]##link:#quarkus-nats-jetstream-client_quarkus-messaging-nats-data-sources-named-datasource-streams-streams-allow-rollup[`+++quarkus.messaging.nats.data-sources."named-datasource".streams."streams".allow-rollup+++`]##
 ifdef::add-copy-button-to-config-props[]

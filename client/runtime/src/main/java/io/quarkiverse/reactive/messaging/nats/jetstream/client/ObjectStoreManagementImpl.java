@@ -20,7 +20,7 @@ class ObjectStoreManagementImpl implements ObjectStoreManagement {
 
     @Override
     public @NonNull Uni<Void> addIfAbsent(@NonNull ObjectStoreConfiguration configuration) {
-        return bucketNames()
+        return listBucketNames()
                 .onItem().transformToUni(bucketNames -> {
                     if (!bucketNames.contains(configuration.bucketName())) {
                         return add(configuration);
@@ -34,12 +34,16 @@ class ObjectStoreManagementImpl implements ObjectStoreManagement {
     }
 
     public @NonNull Uni<List<String>> bucketNames() {
-        return objectStoreManagement()
-                .chain(objectStoreManagement -> Uni.createFrom()
-                        .item(Unchecked.supplier(objectStoreManagement::getBucketNames)))
+        return listBucketNames()
                 .onFailure().transform(ObjectStoreManagementException::new)
                 .runSubscriptionOn(threadPool())
                 .emitOn(this::runOnContext);
+    }
+
+    private @NonNull Uni<List<String>> listBucketNames() {
+        return objectStoreManagement()
+                .chain(objectStoreManagement -> Uni.createFrom()
+                        .item(Unchecked.supplier(objectStoreManagement::getBucketNames)));
     }
 
     private @NonNull Uni<Void> add(@NonNull final ObjectStoreConfiguration configuration) {

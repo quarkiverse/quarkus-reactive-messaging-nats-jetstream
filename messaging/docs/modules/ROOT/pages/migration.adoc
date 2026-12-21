@@ -22,7 +22,7 @@ quarkus.messaging.nats.streams.test.pull-consumers.data-consumer.consumer-config
 quarkus.messaging.nats.streams.test.pull-consumers.data-consumer.pull-configuration.batch-size=100
 
 # After
-quarkus.messaging.nats.consumers.data-consumer.stream.name=data-consumer
+quarkus.messaging.nats.consumers.data-consumer.name=data-consumer
 quarkus.messaging.nats.consumers.data-consumer.stream=test
 quarkus.messaging.nats.consumers.data-consumer.durable=true
 quarkus.messaging.nats.consumers.data-consumer.filter-subject=data
@@ -31,6 +31,8 @@ mp.messaging.incoming.data.batch-size=100
 
 Notes:
 
+* `quarkus.messaging.nats.consumers.[consumer-name].name` must now be set explicitly (it previously defaulted to
+  the map key).
 * `consumer-configuration.` and `pull-configuration.`/`push-configuration.` prefixes are gone; consumer properties
   are now set directly on `quarkus.messaging.nats.consumers.[consumer-name]`, with pull- or push-specific settings
   under `pull-options.*` / `push-options.*`.
@@ -100,7 +102,7 @@ The rest of the `configuration.*` properties (`replicas`, `storage-type`, `reten
 `configuration.` prefix.
 
 A number of stream properties are new (not renames), including `no-ack`, `placement`, `republish`,
-`subject-transform`, `consumer-limits`, `mirror`, `sources`, `sealed`, `subject-delete-marker-ttl`,
+`subject-transform`, `consumer-limits`, `mirror`, `sources`, `subject-delete-marker-ttl`,
 `allow-message-ttl`, `allow-message-schedules`, `allow-message-counter`, `allow-atomic-publish`, `allow-batched`,
 `persist-mode` and `metadata`. See the "NATS JetStream Stream configuration" table in
 xref:index.adoc#_configuration[Configuration] for details.
@@ -116,9 +118,13 @@ quarkus.messaging.nats.key-value-stores.test.storage-type=Memory
 quarkus.messaging.nats.key-value-stores.test.description=Test bucket
 
 # After
+quarkus.messaging.nats.key-values.test.bucket-name=test
 quarkus.messaging.nats.key-values.test.storage-type=Memory
 quarkus.messaging.nats.key-values.test.description=Test bucket
 ----
+
+`quarkus.messaging.nats.key-values.[bucket-name].bucket-name` must now be set explicitly (it previously defaulted to
+the map key).
 
 Renamed properties: `max-value-size` -> `maximum-value-size`, `compressed` -> `compression`. The default for
 `max-history-per-key` is now `64`. New properties: `limit-marker-ttl`, `republish`, `placement`, `mirror`,
@@ -143,6 +149,30 @@ client.keyValue("test").delete(key);
 If you relied on automatic JSON/object (de)serialization of Key/Value entries, serialize/deserialize the payload
 yourself around the `byte[]` value (the same `Serializer` bean used for channel payloads, see below, can be reused
 for this).
+
+== Connection properties renamed
+
+Most `quarkus.messaging.nats.connection.*` properties keep their names, but some were renamed or removed:
+
+[cols="2,2",options="header"]
+|======
+| 3.38.0 | Current
+| `connection-timeout` | `timeout`
+| `connection-attempts` | `maximum-reconnects` (default `-1`, unlimited)
+| `connection-backoff` | Removed
+| `ssl-enabled` | Removed, configure TLS with `tls-configuration-name`
+|======
+
+[source,properties]
+----
+# Before
+quarkus.messaging.nats.connection.connection-timeout=5s
+quarkus.messaging.nats.connection.connection-attempts=10
+
+# After
+quarkus.messaging.nats.connection.timeout=5s
+quarkus.messaging.nats.connection.maximum-reconnects=10
+----
 
 == NATS Object Store (new)
 
@@ -210,7 +240,8 @@ it and records publish failures.
 == Client extension and its own message type
 
 The `Client` and its configuration now live in the `quarkus-nats-jetstream-client` extension, which
-`quarkus-messaging-nats-jetstream` depends on; the configuration properties are unchanged. The client extension does
+`quarkus-messaging-nats-jetstream` depends on; the configuration properties keep their `quarkus.messaging.nats.*`
+prefix. The client extension does
 not depend on Reactive Messaging, so the `Client` API now uses its own message type instead of the MicroProfile one:
 `io.quarkiverse.reactive.messaging.nats.jetstream.client.message.Message` and
 `io.quarkiverse.reactive.messaging.nats.jetstream.client.message.Metadata`. Their methods (`getPayload`,
@@ -243,8 +274,10 @@ Channels are unaffected: `@Incoming`/`@Outgoing` methods and emitters keep using
    `mp.messaging.incoming.[channel-name]` channel properties.
 5. Rename `quarkus.messaging.nats.key-value-stores.*` to `quarkus.messaging.nats.key-values.*` and update any
    direct `Client` Key/Value calls to the new `keyValue(bucketName)` / `byte[]`-based API.
-6. If you use JetStream request/reply, update imports from `JetStreamRequestReply` to `RequestReply` and the
+6. Rename the connection properties listed above (`connection-timeout`, `connection-attempts`) and remove
+   `connection-backoff` and `ssl-enabled`.
+7. If you use JetStream request/reply, update imports from `JetStreamRequestReply` to `RequestReply` and the
    associated exception types.
-7. If you implement a custom `Serializer`, update its package import.
-8. Rebuild and start the application; any configuration property that no longer exists is reported at build time,
-   so remaining renames are easy to catch.
+8. If you implement a custom `Serializer`, update its package import.
+9. Rebuild and start the application. Configuration properties that no longer exist are not rejected: Quarkus
+   logs each unknown `quarkus.*` property as a warning at startup, so check the log for remaining renames.

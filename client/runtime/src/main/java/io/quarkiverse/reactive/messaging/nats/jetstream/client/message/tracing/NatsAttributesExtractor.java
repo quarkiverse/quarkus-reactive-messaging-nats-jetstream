@@ -29,9 +29,10 @@ record NatsAttributesExtractor(@NonNull Operation operation,
     public void onStart(@NonNull AttributesBuilder attributes, @NonNull Context parentContext,
             @NonNull Message<byte[]> message) {
         TracedHeaders.of(operation, message)
-                .flatMap(headers -> TracedHeaders.stream(message, headers))
+                .flatMap(headers -> TracedHeaders.stream(operation, message, headers))
                 .ifPresent(stream -> attributes.put(STREAM_NAME, stream));
-        message.getMetadata(MessageMetadata.class).ifPresent(metadata -> {
+        // A published message may carry the delivery metadata of the received message it was built from
+        message.getMetadata(MessageMetadata.class).filter(metadata -> operation != Operation.PUBLISH).ifPresent(metadata -> {
             attributes.put(CONSUMER_NAME, metadata.consumer());
             attributes.put(STREAM_SEQUENCE, metadata.streamSequence());
             attributes.put(CONSUMER_SEQUENCE, metadata.consumerSequence());

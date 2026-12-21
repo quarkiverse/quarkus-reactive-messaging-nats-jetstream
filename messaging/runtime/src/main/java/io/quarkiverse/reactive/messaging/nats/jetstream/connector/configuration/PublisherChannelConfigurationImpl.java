@@ -14,11 +14,13 @@ record PublisherChannelConfigurationImpl(
         @NonNull String name,
         @NonNull String stream,
         @NonNull Optional<Duration> retryBackoff,
+        @NonNull Optional<Duration> retryMaxBackoff,
         @NonNull Optional<String> datasource,
         @NonNull String subject,
         @NonNull Optional<String> replySubject,
         @NonNull Optional<Duration> replyTimeout,
         @NonNull Optional<Duration> replyInactiveThreshold,
         @NonNull CorrelationIdHandler replyCorrelationIdHandler,
-        @NonNull Optional<ReplyFailureHandler> replyFailureHandler) implements PublisherChannelConfiguration {
+        @NonNull Optional<ReplyFailureHandler> replyFailureHandler,
+        int maxInflight) implements PublisherChannelConfiguration {
 }

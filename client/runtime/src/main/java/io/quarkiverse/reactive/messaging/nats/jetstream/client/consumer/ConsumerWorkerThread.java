@@ -7,5 +7,7 @@ public class ConsumerWorkerThread extends Thread {
 
     public ConsumerWorkerThread(Runnable task) {
         super(task, "consumer-worker-" + threadCount.incrementAndGet());
+        // a worker may be blocked in a pull when the application stops, which must not keep the JVM alive
+        setDaemon(true);
     }
 }

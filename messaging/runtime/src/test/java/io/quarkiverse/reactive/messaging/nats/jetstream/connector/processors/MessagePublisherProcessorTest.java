@@ -56,6 +56,56 @@ class MessagePublisherProcessorTest {
     }
 
     @Test
+    void capsRetryBackoffAtMaximum() {
+        // 10ms backoff doubling per attempt would wait about 10 * (2^8 - 1) = 2550ms in total for 8 failures; capped
+        // at 20ms it is about 150ms
+        final var attempts = new AtomicInteger();
+        final var message = Message.of("recovered");
+        final Multi<Message<String>> source = Multi.createFrom().deferred(() -> {
+            if (attempts.incrementAndGet() <= 8) {
+                return Multi.createFrom().failure(new IOException("Subscription timed out"));
+            }
+            return Multi.createFrom().item(message);
+        });
+        final var processor = processor(() -> source);
+        final var subscriber = processor.publisher().subscribe().withSubscriber(AssertSubscriber.create(1));
+
+        try {
+            subscriber.awaitCompletion(Duration.ofSeconds(1)).assertCompleted();
+            assertThat(attempts.get()).isEqualTo(9);
+        } finally {
+            subscriber.cancel();
+        }
+    }
+
+    @Test
+    void restartsRetryBackoffAfterRecovery() {
+        // 6 failures in a row grow the backoff to 10 * 2^6 = 640ms; after a successful resubscription the next
+        // failure must be retried after the initial 10ms again
+        final var attempts = new AtomicInteger();
+        final var emitter = new AtomicReference<MultiEmitter<? super Message<String>>>();
+        final Multi<Message<String>> source = Multi.createFrom().deferred(() -> {
+            if (attempts.incrementAndGet() <= 6) {
+                return Multi.createFrom().failure(new IOException("Subscription timed out"));
+            }
+            return Multi.createFrom().<Message<String>> emitter(emitter::set);
+        });
+        final var processor = processor(() -> source, () -> true, Duration.ofSeconds(60));
+        final var subscriber = processor.publisher().subscribe().withSubscriber(AssertSubscriber.create(1));
+
+        try {
+            await().atMost(Duration.ofSeconds(5)).until(() -> attempts.get() == 7 && emitter.get() != null);
+            final var recovered = emitter.get();
+
+            recovered.fail(new IOException("Disconnected"));
+
+            await().atMost(Duration.ofMillis(300)).until(() -> attempts.get() == 8);
+        } finally {
+            subscriber.cancel();
+        }
+    }
+
+    @Test
     void recreatesClientSubscriptionAfterFailure() {
         final var attempts = new AtomicInteger();
         final var message = Message.of("recovered");
@@ -96,7 +146,8 @@ class MessagePublisherProcessorTest {
             processor.stop();
             emitter.get().fail(new IOException("Disconnected"));
 
-            subscriber.awaitFailure(Duration.ofSeconds(5)).assertFailedWith(IOException.class, "Disconnected");
+            // the channel ends instead of handing the failure of a shutdown to the application method
+            subscriber.awaitCompletion(Duration.ofSeconds(5));
             assertThat(attempts.get()).isEqualTo(1);
             assertThat(processor.health().healthy()).isFalse();
         } finally {
@@ -157,9 +208,14 @@ class MessagePublisherProcessorTest {
         return processor(source, () -> true);
     }
 
-    @SuppressWarnings("ReactiveStreamsUnusedPublisher")
     private MessagePublisherProcessor<String> processor(Supplier<Multi<Message<String>>> source,
             BooleanSupplier consumerExists) {
+        return processor(source, consumerExists, Duration.ofMillis(20));
+    }
+
+    @SuppressWarnings("ReactiveStreamsUnusedPublisher")
+    private MessagePublisherProcessor<String> processor(Supplier<Multi<Message<String>>> source,
+            BooleanSupplier consumerExists, Duration maxBackoff) {
         final var consumerManagement = (ConsumerManagement) Proxy.newProxyInstance(
                 ConsumerManagement.class.getClassLoader(), new Class<?>[] { ConsumerManagement.class },
                 (proxy, method, args) -> {
@@ -169,8 +225,8 @@ class MessagePublisherProcessorTest {
                     throw new UnsupportedOperationException(method.getName());
                 });
         final var configuration = new ConsumerChannelConfigurationImpl("test-in", "test",
-                Optional.of(Duration.ofMillis(10)), Optional.empty(), Optional.of("test-consumer"), Optional.empty(),
-                1, Duration.ofSeconds(1));
+                Optional.of(Duration.ofMillis(10)), Optional.of(maxBackoff), Optional.empty(),
+                Optional.of("test-consumer"), Optional.empty(), 1, Duration.ofSeconds(1));
         final var client = (Client) Proxy.newProxyInstance(Client.class.getClassLoader(), new Class<?>[] { Client.class },
                 (proxy, method, args) -> {
                     if (method.getName().equals("subscribe")) {

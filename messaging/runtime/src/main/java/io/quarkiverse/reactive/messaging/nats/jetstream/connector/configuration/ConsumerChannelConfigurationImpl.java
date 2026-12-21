@@ -11,6 +11,7 @@ import lombok.Builder;
 public record ConsumerChannelConfigurationImpl(@NonNull String name,
         @NonNull String stream,
         @NonNull Optional<Duration> retryBackoff,
+        @NonNull Optional<Duration> retryMaxBackoff,
         @NonNull Optional<String> datasource,
         @NonNull Optional<String> consumer,
         @NonNull Optional<Class<?>> payloadType,

@@ -6,6 +6,7 @@ import static org.hamcrest.Matchers.equalTo;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 import org.jboss.shrinkwrap.api.ShrinkWrap;
@@ -26,14 +27,14 @@ class ReplyTest {
     static final QuarkusExtensionTest config = new QuarkusExtensionTest().setArchiveProducer(
             () -> ShrinkWrap.create(JavaArchive.class)
                     .addClasses(Readiness.class, ReplierBean.class, FailOnFailHandler.class, FixedCorrelationIdHandler.class,
-                            ReplyResource.class, StreamConfiguration.class))
+                            ReplyResource.class, StreamConfiguration.class, RetryReplierBean.class))
             .withConfigurationResource("application-reply.properties");
 
     @BeforeEach
     void setup() {
         // requests-bad (subject not on stream) and requests-missing (stream absent) are deliberately never ready
         Readiness.awaitReady("requests", "requests-2", "requests-slow", "requests-fail", "requests-fh", "replies-in",
-                "replies-out");
+                "replies-out", "requests-el", "requests-retry", "retry-in", "retry-replies-out");
         defaultParser = Parser.JSON;
     }
 
@@ -50,13 +51,46 @@ class ReplyTest {
     }
 
     @Test
-    void twoRequestorsOnlyReceiveOwnReplies() {
-        // Both requestors share the reply subject; each must complete with only its own correlation id.
-        given().pathParam("value", "one").post("/rr/a/{value}").then().statusCode(200).body(equalTo("echo:one"));
-        given().pathParam("value", "two").post("/rr/b/{value}").then().statusCode(200).body(equalTo("echo:two"));
+    void twoRequestorsOnlyReceiveOwnReplies() throws Exception {
+        // Both requestors share the reply subject and both requests are in flight at the same time (the replier holds
+        // 'concurrent-' requests back), so each requestor sees both replies and must complete with its own only.
+        final var one = CompletableFuture.supplyAsync(
+                () -> given().pathParam("value", "concurrent-one").post("/rr/a/{value}").then().extract());
+        final var two = CompletableFuture.supplyAsync(
+                () -> given().pathParam("value", "concurrent-two").post("/rr/b/{value}").then().extract());
+
+        assertEquals(200, one.get(30, TimeUnit.SECONDS).statusCode());
+        assertEquals("echo:concurrent-one", one.get().body().asString());
+        assertEquals(200, two.get(30, TimeUnit.SECONDS).statusCode());
+        assertEquals("echo:concurrent-two", two.get().body().asString());
 
         given().get("/rr/pending").then().statusCode(200)
                 .body("a", equalTo(0), "b", equalTo(0));
+    }
+
+    @Test
+    void requestFromEventLoop() {
+        given().filters(new RequestLoggingFilter(), new ResponseLoggingFilter())
+                .pathParam("value", "event-loop")
+                .post("/rr/event-loop/{value}")
+                .then()
+                .statusCode(200)
+                .body(equalTo("echo:event-loop"));
+    }
+
+    @Test
+    void retryAfterTimeoutGetsReply() {
+        given().filters(new RequestLoggingFilter(), new ResponseLoggingFilter())
+                .pathParam("value", "retried")
+                .post("/rr/retry/{value}")
+                .then()
+                .statusCode(200)
+                .body(equalTo("echo:retried"));
+    }
+
+    @Test
+    void unsubscribedRequestIsNotPending() {
+        given().post("/rr/unsubscribed").then().statusCode(200).body("pending", equalTo(0));
     }
 
     @Test

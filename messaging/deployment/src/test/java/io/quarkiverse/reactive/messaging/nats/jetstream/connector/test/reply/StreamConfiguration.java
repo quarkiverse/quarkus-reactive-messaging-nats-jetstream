@@ -129,11 +129,6 @@ public class StreamConfiguration
     }
 
     @Override
-    public boolean sealed() {
-        return false;
-    }
-
-    @Override
     public boolean allowRollup() {
         return false;
     }

@@ -186,7 +186,7 @@ public interface Headers extends Map<String, List<String>> {
     private <T> Optional<Class<T>> loadClass(String type) {
         try {
             final ClassLoader classLoader = Thread.currentThread().getContextClassLoader();
-            return Optional.of((Class<T>) classLoader.loadClass(type));
+            return Optional.of((Class<T>) Class.forName(type, false, classLoader));
         } catch (ClassNotFoundException e) {
             return Optional.empty();
         }

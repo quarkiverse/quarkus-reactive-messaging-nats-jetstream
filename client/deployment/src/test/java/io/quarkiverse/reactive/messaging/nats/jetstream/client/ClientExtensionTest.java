@@ -7,10 +7,10 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.logging.Level;
 
@@ -28,7 +28,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.consumer.api.Consumer;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.AcknowledgeMetadata;
+import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.Headers;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.Message;
+import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.MessageHeaders;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.MessageMetadata;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.Metadata;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.PublishHeaders;
@@ -90,6 +92,42 @@ public class ClientExtensionTest {
     }
 
     @Test
+    void publishAndReceiveByteArrayPayload() {
+        final var raw = new byte[] { 0, 1, 2, (byte) 0xff };
+        client.publish(Message.of(raw), "client-test", "client-test.payload").await().atMost(TIMEOUT);
+
+        final Message<Object> received = client.next("client-test", "client-payload-consumer", TIMEOUT)
+                .await().atMost(TIMEOUT);
+        assertThat(received.getPayload()).isEqualTo(raw);
+        assertThat(received.getMetadata(MessageHeaders.class).orElseThrow())
+                .doesNotContainKey(Headers.MESSAGE_TYPE_HEADER);
+        Uni.createFrom().completionStage(received.ack()).await().atMost(TIMEOUT);
+    }
+
+    @Test
+    void receiveByteArrayPayloadWithByteArrayTypeHeader() {
+        final var raw = new byte[] { 0, 1, 2, (byte) 0xff };
+        final var headers = PublishHeaders.of();
+        headers.setPayloadType(byte[].class);
+        client.publish(Message.of(raw, Metadata.of(headers)), "client-test", "client-test.payload").await().atMost(TIMEOUT);
+
+        final Message<Object> received = client.next("client-test", "client-payload-consumer", TIMEOUT)
+                .await().atMost(TIMEOUT);
+        assertThat(received.getPayload()).isEqualTo(raw);
+        Uni.createFrom().completionStage(received.ack()).await().atMost(TIMEOUT);
+    }
+
+    @Test
+    void publishAndReceiveArrayPayload() {
+        client.publish(Message.of(new String[] { "a", "b" }), "client-test", "client-test.payload").await().atMost(TIMEOUT);
+
+        final Message<Object> received = client.next("client-test", "client-payload-consumer", TIMEOUT)
+                .await().atMost(TIMEOUT);
+        assertThat(received.getPayload()).isEqualTo(new String[] { "a", "b" });
+        Uni.createFrom().completionStage(received.ack()).await().atMost(TIMEOUT);
+    }
+
+    @Test
     void publishToDynamicSubjectMatchingWildcardSubject() {
         final var message = messageTo("account.42.orders.created");
         final var published = client.publish(message, "client-orders", "account.*.orders.>").await().atMost(TIMEOUT);
@@ -129,10 +167,32 @@ public class ClientExtensionTest {
                     return CompletableFuture.completedFuture(null);
                 });
 
-        client.publish(message, "client-orders", pattern).await().atMost(TIMEOUT);
+        assertThatThrownBy(() -> client.publish(message, "client-orders", pattern).await().atMost(TIMEOUT))
+                .isInstanceOf(PublishException.class);
 
         assertThat(nack.get()).isNotNull();
         return nack.get();
+    }
+
+    @Test
+    void publishToMissingStreamFailsAndIsNotAcknowledged() {
+        final var acked = new AtomicReference<Boolean>(false);
+        final var nack = new AtomicReference<Throwable>();
+        final var message = Message.of("lost", Metadata.of(PublishHeaders.of()),
+                metadata -> {
+                    acked.set(true);
+                    return CompletableFuture.completedFuture(null);
+                },
+                (reason, metadata) -> {
+                    nack.set(reason);
+                    return CompletableFuture.completedFuture(null);
+                });
+
+        assertThatThrownBy(() -> client.publish(message, "no-such-stream", "no-such-subject").await().atMost(TIMEOUT))
+                .isInstanceOf(PublishException.class);
+
+        assertThat(nack.get()).isInstanceOf(PublishException.class);
+        assertThat(acked.get()).isFalse();
     }
 
     @Test
@@ -277,12 +337,12 @@ public class ClientExtensionTest {
 
     @Test
     void publishAndConsumeMessages() {
-        var consumerConfiguration = new ClientConsumerConfiguration("client-pull-subscription", Set.of("client-data"));
+        var consumerConfiguration = new ClientConsumerConfiguration("client-consume-messages", Set.of("client-data"));
 
         client.consumerManagement("client-test").addIfAbsent(consumerConfiguration).await().atMost(TIMEOUT);
         var consumers = client.consumerManagement("client-test").consumers().map(Consumer::name).collect().asList().await()
                 .atMost(TIMEOUT);
-        assertThat(consumers).contains("client-pull-subscription");
+        assertThat(consumers).contains("client-consume-messages");
 
         var messages = List.of(Message.of(new Data("1")),
                 Message.of(new Data("2")),
@@ -290,15 +350,19 @@ public class ClientExtensionTest {
 
         messages.forEach(message -> client.publish(message, "client-test", "client-data").await().atMost(TIMEOUT));
 
-        final var consumed = new ArrayList<Message<Data>>();
-        client.<Data> subscribe("client-test", "client-pull-subscription", TIMEOUT, 3)
-                .onItem().invoke(consumed::add)
+        final var consumed = new CopyOnWriteArrayList<Data>();
+        final var subscription = client.<Data> subscribe("client-test", "client-consume-messages", TIMEOUT, 3)
+                .onItem().invoke(message -> consumed.add(message.getPayload()))
                 .onFailure().invoke(log::error)
                 .subscribe().with(
                         item -> log.infof("Consumed message: %s", item.getPayload()),
                         log::error);
-
-        Awaitility.await().atMost(TIMEOUT).until(() -> consumed.size() == 3);
+        try {
+            Awaitility.await().atMost(TIMEOUT)
+                    .untilAsserted(() -> assertThat(consumed).contains(new Data("1"), new Data("2"), new Data("3")));
+        } finally {
+            subscription.cancel();
+        }
     }
 
     @Test

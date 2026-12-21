@@ -36,6 +36,10 @@ class MessageTracingTest {
     private static final AttributeKey<Long> MESSAGING_BODY_SIZE = AttributeKey.longKey("messaging.message.body.size");
     private static final AttributeKey<String> NATS_STREAM = AttributeKey.stringKey("messaging.nats.stream.name");
     private static final AttributeKey<String> NATS_CONSUMER = AttributeKey.stringKey("messaging.nats.consumer.name");
+    private static final AttributeKey<Long> NATS_STREAM_SEQUENCE = AttributeKey.longKey("messaging.nats.stream.sequence");
+    private static final AttributeKey<Long> NATS_CONSUMER_SEQUENCE = AttributeKey.longKey("messaging.nats.consumer.sequence");
+    private static final AttributeKey<Long> NATS_DELIVERED_COUNT = AttributeKey
+            .longKey("messaging.nats.message.delivered_count");
     private static final AttributeKey<String> NATS_PAYLOAD = AttributeKey.stringKey("messaging.nats.message.payload");
     private static final String PRODUCER_TRACE_ID = "0af7651916cd43dd8448eb211c80319c";
     private static final String PRODUCER_SPAN_ID = "b7ad6b7169203331";
@@ -73,6 +77,27 @@ class MessageTracingTest {
             assertThat(span.getAttributes().get(MESSAGING_BODY_SIZE)).isEqualTo(7L);
             assertThat(span.getAttributes().get(NATS_STREAM)).isEqualTo("orders-stream");
             assertThat(span.getAttributes().get(NATS_PAYLOAD)).isNull();
+        });
+    }
+
+    @Test
+    void publishSpanOfForwardedMessageTracesThePublishStream() {
+        final var tracer = tracerFactory.create(Operation.PUBLISH);
+        final var headers = PublishHeaders.of("message-id");
+        headers.setStream("invoices-stream");
+        headers.setSubject("invoices");
+        // a processor forwarding a received message keeps its JetStream delivery metadata
+        final var received = receivedMessage();
+        final var forwarded = Message.of(received.getPayload(), received.getMetadata().with(headers));
+
+        tracer.withTrace(forwarded).subscribe().withSubscriber(UniAssertSubscriber.create()).awaitItem();
+
+        assertThat(singleSpan()).satisfies(span -> {
+            assertThat(span.getAttributes().get(NATS_STREAM)).isEqualTo("invoices-stream");
+            assertThat(span.getAttributes().get(NATS_CONSUMER)).isNull();
+            assertThat(span.getAttributes().get(NATS_STREAM_SEQUENCE)).isNull();
+            assertThat(span.getAttributes().get(NATS_CONSUMER_SEQUENCE)).isNull();
+            assertThat(span.getAttributes().get(NATS_DELIVERED_COUNT)).isNull();
         });
     }
 

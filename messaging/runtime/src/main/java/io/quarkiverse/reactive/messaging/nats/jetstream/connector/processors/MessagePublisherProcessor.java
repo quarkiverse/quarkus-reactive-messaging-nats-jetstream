@@ -19,6 +19,7 @@ public class MessagePublisherProcessor<T> implements MessageProcessor {
     private final ConsumerChannelConfiguration channelConfiguration;
     private final Client client;
     private final AtomicReference<Health> health;
+    private final RetryBackoff retryBackoff;
     private volatile boolean stopped;
 
     public MessagePublisherProcessor(@NonNull final ConsumerChannelConfiguration channelConfiguration,
@@ -26,6 +27,8 @@ public class MessagePublisherProcessor<T> implements MessageProcessor {
         this.channelConfiguration = channelConfiguration;
         this.client = client;
         this.health = new AtomicReference<>(Health.builder().message("Publish processor inactive").healthy(false).build());
+        this.retryBackoff = new RetryBackoff(channelConfiguration.getRetryBackoff(),
+                channelConfiguration.getRetryMaxBackoff());
         this.stopped = false;
     }
 
@@ -49,24 +52,36 @@ public class MessagePublisherProcessor<T> implements MessageProcessor {
         return Health.liveness(channelConfiguration.name(), client.connectionStatus(), stopped);
     }
 
-    void stop() {
+    public void stop() {
         this.stopped = true;
     }
 
     @SuppressWarnings("ReactiveStreamsUnusedPublisher")
     public Multi<Message<T>> publisher() {
         return Multi.createFrom().deferred(() -> verifyConsumer().onItem().transformToMulti(consumer -> {
+            // A new outage starts again from the initial backoff
+            retryBackoff.reset();
             health.set(new Health(true,
                     String.format("Publish processor healthy for channel: %s", channelConfiguration.name())));
             return subscribe();
         }))
                 .onItem().invoke(() -> log.debugf("Received message from channel: %s", channelConfiguration.name()))
                 .onFailure().invoke(failure -> {
-                    log.errorf(failure, "An error occurred with message: %s", failure.getMessage());
+                    if (stopped) {
+                        // on shutdown the connection is closed under the subscription, which is expected
+                        log.debugf(failure, "Subscription of stopped channel %s ended: %s", channelConfiguration.name(),
+                                failure.getMessage());
+                    } else {
+                        log.errorf(failure, "An error occurred with message: %s", failure.getMessage());
+                    }
                     health.set(new Health(false,
                             String.format("Publish processor unhealthy for channel: %s", channelConfiguration.name())));
                 })
-                .onFailure().retry().withBackOff(channelConfiguration.getRetryBackoff()).until(failure -> !stopped);
+                .onFailure().retry().when(failures -> failures.onItem().transformToUniAndConcatenate(
+                        failure -> stopped ? Uni.createFrom().failure(failure)
+                                : Uni.createFrom().item(failure).onItem().delayIt().by(retryBackoff.next())))
+                // a stopped channel ends instead of handing the failure to the application method
+                .onFailure(failure -> stopped).recoverWithCompletion();
 
     }
 
@@ -82,11 +97,21 @@ public class MessagePublisherProcessor<T> implements MessageProcessor {
     }
 
     private Multi<Message<T>> subscribe() {
-        return channelConfiguration.<T> payloadType()
+        return channelConfiguration.payloadType()
+                .map(MessagePublisherProcessor::<T> payloadClass)
                 .map(payloadType -> client.subscribe(channelConfiguration.stream(), channelConfiguration.getConsumer(),
                         channelConfiguration.timeout(), channelConfiguration.batchSize(), payloadType))
                 .orElseGet(() -> client.<T> subscribe(channelConfiguration.stream(), channelConfiguration.getConsumer(),
                         channelConfiguration.timeout(), channelConfiguration.batchSize()))
                 .map(Messages::incoming);
+    }
+
+    /**
+     * The payload type is configured per channel, so nothing checks that it matches the payload type of the channel's
+     * {@code @Incoming} method: like the deserialized payload itself, it is taken on trust.
+     */
+    @SuppressWarnings("unchecked")
+    private static <T> Class<T> payloadClass(Class<?> payloadType) {
+        return (Class<T>) payloadType;
     }
 }

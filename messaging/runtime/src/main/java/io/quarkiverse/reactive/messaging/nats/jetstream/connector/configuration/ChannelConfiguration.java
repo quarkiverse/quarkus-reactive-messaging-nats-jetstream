@@ -40,6 +40,17 @@ public interface ChannelConfiguration {
     Optional<Duration> retryBackoff();
 
     /**
+     * Retrieves the maximum retry backoff duration for the channel configuration, if specified. The retry backoff
+     * grows exponentially from {@link #retryBackoff()} up to this duration.
+     *
+     * @return the maximum retry backoff duration as a {@code Duration}
+     */
+    @NonNull
+    default Optional<Duration> retryMaxBackoff() {
+        return Optional.empty();
+    }
+
+    /**
      * Retrieves the name of the datasource associated with the channel configuration.
      *
      * @return the name of the datasource
@@ -58,5 +69,17 @@ public interface ChannelConfiguration {
      */
     default @NonNull Duration getRetryBackoff() {
         return retryBackoff().orElse(Duration.ofMillis(10000));
+    }
+
+    /**
+     * Retrieves the maximum retry backoff duration configured for the channel, 60 seconds by default. It is never
+     * shorter than {@link #getRetryBackoff()}.
+     *
+     * @return the maximum retry backoff duration as a non-null {@code Duration}
+     */
+    default @NonNull Duration getRetryMaxBackoff() {
+        final var maxBackoff = retryMaxBackoff().orElse(Duration.ofMillis(60000));
+        final var backoff = getRetryBackoff();
+        return maxBackoff.compareTo(backoff) < 0 ? backoff : maxBackoff;
     }
 }

@@ -39,7 +39,5 @@ class ConnectionListenerImpl implements ConnectionListener {
                     conn.getConnectedUrl(), time, uriDetails);
             default -> log.debugf("Connection event: %s", type);
         }
-
-        this.connectionEvent(conn, type);
     }
 }

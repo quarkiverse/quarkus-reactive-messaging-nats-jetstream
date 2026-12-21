@@ -46,7 +46,9 @@ class PublisherImpl implements Publisher {
                 .map(m -> map(message.getPayload(), m))
                 .runSubscriptionOn(threadPool())
                 // After runSubscriptionOn, so that a publish rejected by a full thread pool is not acknowledged too
-                .onFailure().recoverWithUni(failure -> notAcknowledge(message, failure))
+                .onFailure().transform(failure -> failure instanceof PublishException ? failure
+                        : new PublishException(failure))
+                .onFailure().call(failure -> notAcknowledge(message, failure))
                 .emitOn(this::runOnContext);
     }
 
@@ -96,7 +98,7 @@ class PublisherImpl implements Publisher {
                     .flatMap(MessageHeaders::correlationId)
                     .ifPresent(headers::setCorrelationId);
 
-            if (message.getPayload() != null) {
+            if (message.getPayload() != null && !(message.getPayload() instanceof byte[])) {
                 headers.setPayloadType(message.getPayload().getClass());
             }
 
@@ -133,13 +135,13 @@ class PublisherImpl implements Publisher {
                 .onItem().transform(v -> message);
     }
 
-    private <T> @NonNull Uni<Message<T>> notAcknowledge(@NonNull Message<T> message, @NonNull final Throwable throwable) {
-        // The failure is recovered after the nack, so this is the only trace of it (e.g. a replier publishing to a
-        // reply subject no stream covers)
-        log.warnf(throwable, "Failed to publish message: %s", throwable.getMessage());
-        return Uni.createFrom().completionStage(message.nack(new PublishException(throwable)))
-                .map(ignore -> message)
-                .onFailure().invoke(failure -> log.warnf(failure, "Message not acknowledged: %s", failure.getMessage()));
+    private <T> @NonNull Uni<Void> notAcknowledge(@NonNull Message<T> message, @NonNull final Throwable failure) {
+        // The publish failure is propagated after the nack; a failing nack must not replace it
+        log.debugf(failure, "Failed to publish message: %s", failure.getMessage());
+        return Uni.createFrom().completionStage(message.nack(failure))
+                .onFailure().invoke(nackFailure -> log.warnf(nackFailure, "Message not acknowledged: %s",
+                        nackFailure.getMessage()))
+                .onFailure().recoverWithNull();
     }
 
     private @NonNull Uni<NativeJetStream> jetStream() {
