@@ -158,7 +158,7 @@ public interface StreamConfiguration {
      *
      * @return true if acknowedgments are not required.
      */
-    @WithDefault("true")
+    @WithDefault("false")
     boolean noAck();
 
     /**
@@ -235,14 +235,6 @@ public interface StreamConfiguration {
     @NonNull
     @WithDefault("")
     List<Source> sources();
-
-    /**
-     * Get the flag indicating if the stream is sealed.
-     *
-     * @return the sealed flag
-     */
-    @WithDefault("false")
-    boolean sealed();
 
     /**
      * Get the flag indicating if the stream allows rollup.

@@ -100,7 +100,7 @@ The rest of the `configuration.*` properties (`replicas`, `storage-type`, `reten
 `configuration.` prefix.
 
 A number of stream properties are new (not renames), including `no-ack`, `placement`, `republish`,
-`subject-transform`, `consumer-limits`, `mirror`, `sources`, `sealed`, `subject-delete-marker-ttl`,
+`subject-transform`, `consumer-limits`, `mirror`, `sources`, `subject-delete-marker-ttl`,
 `allow-message-ttl`, `allow-message-schedules`, `allow-message-counter`, `allow-atomic-publish`, `allow-batched`,
 `persist-mode` and `metadata`. See the "NATS JetStream Stream configuration" table in
 xref:index.adoc#_configuration[Configuration] for details.
