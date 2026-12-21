@@ -96,7 +96,7 @@ class PublisherImpl implements Publisher {
                     .flatMap(MessageHeaders::correlationId)
                     .ifPresent(headers::setCorrelationId);
 
-            if (message.getPayload() != null) {
+            if (message.getPayload() != null && !(message.getPayload() instanceof byte[])) {
                 headers.setPayloadType(message.getPayload().getClass());
             }
 

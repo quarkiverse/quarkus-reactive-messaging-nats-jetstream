@@ -321,6 +321,7 @@ class ConsumerImpl implements Consumer {
     @SuppressWarnings("unchecked")
     private <T> @NonNull Message<T> deserialize(@NonNull final Message<byte[]> message) {
         return payloadType(message)
+                .filter(payloadType -> !byte[].class.equals(payloadType))
                 .map(payloadType -> (Class<T>) payloadType)
                 .map(payloadType -> deserialize(message, payloadType))
                 .orElseGet(() -> (Message<T>) message);
