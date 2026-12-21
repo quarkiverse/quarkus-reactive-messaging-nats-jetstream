@@ -19,6 +19,7 @@ public class MessagePublisherProcessor<T> implements MessageProcessor {
     private final ConsumerChannelConfiguration channelConfiguration;
     private final Client client;
     private final AtomicReference<Health> health;
+    private final RetryBackoff retryBackoff;
     private volatile boolean stopped;
 
     public MessagePublisherProcessor(@NonNull final ConsumerChannelConfiguration channelConfiguration,
@@ -26,6 +27,8 @@ public class MessagePublisherProcessor<T> implements MessageProcessor {
         this.channelConfiguration = channelConfiguration;
         this.client = client;
         this.health = new AtomicReference<>(Health.builder().message("Publish processor inactive").healthy(false).build());
+        this.retryBackoff = new RetryBackoff(channelConfiguration.getRetryBackoff(),
+                channelConfiguration.getRetryMaxBackoff());
         this.stopped = false;
     }
 
@@ -56,6 +59,8 @@ public class MessagePublisherProcessor<T> implements MessageProcessor {
     @SuppressWarnings("ReactiveStreamsUnusedPublisher")
     public Multi<Message<T>> publisher() {
         return Multi.createFrom().deferred(() -> verifyConsumer().onItem().transformToMulti(consumer -> {
+            // A new outage starts again from the initial backoff
+            retryBackoff.reset();
             health.set(new Health(true,
                     String.format("Publish processor healthy for channel: %s", channelConfiguration.name())));
             return subscribe();
@@ -66,7 +71,9 @@ public class MessagePublisherProcessor<T> implements MessageProcessor {
                     health.set(new Health(false,
                             String.format("Publish processor unhealthy for channel: %s", channelConfiguration.name())));
                 })
-                .onFailure().retry().withBackOff(channelConfiguration.getRetryBackoff()).until(failure -> !stopped);
+                .onFailure().retry().when(failures -> failures.onItem().transformToUniAndConcatenate(
+                        failure -> stopped ? Uni.createFrom().failure(failure)
+                                : Uni.createFrom().item(failure).onItem().delayIt().by(retryBackoff.next())));
 
     }
 

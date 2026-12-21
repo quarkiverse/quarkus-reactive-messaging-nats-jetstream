@@ -46,6 +46,7 @@ public class PublisherChannelConfigurationFactoryImpl implements PublisherChanne
                 .name(channel)
                 .stream(channelConfig.getValue("stream", String.class))
                 .retryBackoff(channelConfig.getOptionalValue("retry-backoff", Long.class).map(Duration::ofMillis))
+                .retryMaxBackoff(channelConfig.getOptionalValue("retry-max-backoff", Long.class).map(Duration::ofMillis))
                 .datasource(channelConfig.getOptionalValue("datasource", String.class))
                 .subject(channelConfig.getValue("subject", String.class))
                 .replySubject(nonBlank(channelConfig.getOptionalValue("reply.subject", String.class)))
@@ -69,6 +70,7 @@ public class PublisherChannelConfigurationFactoryImpl implements PublisherChanne
                 .stream(channelConfig.getStream()
                         .orElseThrow(() -> new IllegalArgumentException(String.format("Missing stream for channel: %s", name))))
                 .retryBackoff(channelConfig.getRetryBackoff().map(Duration::ofMillis))
+                .retryMaxBackoff(channelConfig.getRetryMaxBackoff().map(Duration::ofMillis))
                 .datasource(channelConfig.getDatasource())
                 .subject(channelConfig.getSubject().orElseThrow(
                         () -> new IllegalArgumentException(String.format("Missing subject for channel: %s", name))))

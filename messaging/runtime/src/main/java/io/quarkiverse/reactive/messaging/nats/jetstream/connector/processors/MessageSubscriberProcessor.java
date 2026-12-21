@@ -107,7 +107,9 @@ public class MessageSubscriberProcessor<T> implements MessageProcessor {
                 .onFailure().invoke(failure -> health.set(new Health(false,
                         "Subscriber processor not ready for channel: " + channelConfiguration.name() + " with message: "
                                 + failure.getMessage())))
-                .onFailure().retry().withBackOff(channelConfiguration.getRetryBackoff()).until(failure -> !stopped)
+                .onFailure().retry()
+                .withBackOff(channelConfiguration.getRetryBackoff(), channelConfiguration.getRetryMaxBackoff())
+                .until(failure -> !stopped)
                 .subscribe().with(
                         stream -> {
                             verified = true;

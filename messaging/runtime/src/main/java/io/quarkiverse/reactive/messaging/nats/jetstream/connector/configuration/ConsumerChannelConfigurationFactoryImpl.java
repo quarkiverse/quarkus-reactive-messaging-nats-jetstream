@@ -21,6 +21,7 @@ public class ConsumerChannelConfigurationFactoryImpl implements ConsumerChannelC
                         .orElseThrow(() -> new IllegalArgumentException(
                                 String.format("Missing stream for channel: %s", channelConfig.getChannel()))))
                 .retryBackoff(channelConfig.getRetryBackoff().map(Duration::ofMillis))
+                .retryMaxBackoff(channelConfig.getRetryMaxBackoff().map(Duration::ofMillis))
                 .datasource(channelConfig.getDatasource())
                 .consumer(channelConfig.getConsumer())
                 .batchSize(channelConfig.getBatchSize())
