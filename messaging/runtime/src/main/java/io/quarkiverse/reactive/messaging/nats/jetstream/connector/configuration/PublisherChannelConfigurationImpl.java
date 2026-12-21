@@ -14,6 +14,7 @@ record PublisherChannelConfigurationImpl(
         @NonNull String name,
         @NonNull String stream,
         @NonNull Optional<Duration> retryBackoff,
+        @NonNull Optional<Duration> retryMaxBackoff,
         @NonNull Optional<String> datasource,
         @NonNull String subject,
         @NonNull Optional<String> replySubject,
