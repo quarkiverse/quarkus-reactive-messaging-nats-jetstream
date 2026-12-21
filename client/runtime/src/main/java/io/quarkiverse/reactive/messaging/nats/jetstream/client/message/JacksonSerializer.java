@@ -9,7 +9,14 @@ public class JacksonSerializer implements Serializer {
     private final ObjectMapper objectMapper;
 
     @Override
+    @SuppressWarnings("unchecked")
     public <T> T readValue(byte[] data, Class<T> type) {
+        if (type == byte[].class) {
+            return (T) data;
+        }
+        if (data == null || data.length == 0) {
+            return null;
+        }
         try {
             return objectMapper.readValue(data, type);
         } catch (Exception e) {
