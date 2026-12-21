@@ -8,6 +8,7 @@ import java.time.Duration;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -116,8 +117,8 @@ class MessageSubscriberProcessorTest {
     }
 
     /**
-     * {@code Client.publish} nacks a message it fails to publish and completes normally, so its Uni only fails when
-     * the nack itself fails. When that happens the channel must keep publishing subsequent messages.
+     * {@code Client.publish} nacks a message it fails to publish and fails its Uni. The channel must keep publishing
+     * subsequent messages.
      */
     @Test
     void publishesMessagesAfterPublishFailure() {
@@ -240,12 +241,68 @@ class MessageSubscriberProcessorTest {
             await().atMost(Duration.ofSeconds(5)).until(() -> published.contains("before"));
 
             processor.stop();
-            source.get().emit(Message.of("after"));
+            final var nack = new CompletableFuture<Throwable>();
+            source.get().emit(Message.of("after").withNack(reason -> {
+                nack.complete(reason);
+                return CompletableFuture.completedFuture(null);
+            }));
 
             // The guard is evaluated when the message is processed, so a late publish cannot occur.
             assertThat(published).containsExactly("before");
+            // The message is not acknowledged, so its sender is not left waiting
+            assertThat(nack).succeedsWithin(Duration.ofSeconds(5)).isInstanceOf(IllegalStateException.class);
         } finally {
             source.get().complete();
+            processor.stop();
+        }
+    }
+
+    @Test
+    void publishesOneMessageAfterAnotherByDefault() {
+        final var publishes = new CopyOnWriteArrayList<CompletableFuture<Void>>();
+        final var started = new CopyOnWriteArrayList<String>();
+        final var processor = processor(new AtomicReference<>(Set.of("data.>")), new AtomicInteger(), "data.test", 1,
+                message -> {
+                    final var publish = new CompletableFuture<Void>();
+                    publishes.add(publish);
+                    started.add(message.getPayload());
+                    return Uni.createFrom().completionStage(publish).replaceWith(message);
+                });
+        final var emitter = subscribe(processor);
+
+        try {
+            emitter.emit(Message.of("first"));
+            emitter.emit(Message.of("second"));
+            await().atMost(Duration.ofSeconds(5)).until(() -> started.size() == 1);
+            await().during(Duration.ofMillis(200)).atMost(Duration.ofSeconds(1)).until(() -> started.size() == 1);
+
+            publishes.getFirst().complete(null);
+
+            await().atMost(Duration.ofSeconds(5)).until(() -> started.size() == 2);
+            assertThat(started).containsExactly("first", "second");
+        } finally {
+            processor.stop();
+        }
+    }
+
+    @Test
+    void publishesConcurrentlyUpToMaxInflight() {
+        final var started = new CopyOnWriteArrayList<String>();
+        final var processor = processor(new AtomicReference<>(Set.of("data.>")), new AtomicInteger(), "data.test", 2,
+                message -> {
+                    started.add(message.getPayload());
+                    return Uni.createFrom().nothing();
+                });
+        final var emitter = subscribe(processor);
+
+        try {
+            emitter.emit(Message.of("first"));
+            emitter.emit(Message.of("second"));
+            emitter.emit(Message.of("third"));
+
+            await().atMost(Duration.ofSeconds(5)).until(() -> started.size() == 2);
+            await().during(Duration.ofMillis(200)).atMost(Duration.ofSeconds(1)).until(() -> started.size() == 2);
+        } finally {
             processor.stop();
         }
     }
@@ -274,9 +331,15 @@ class MessageSubscriberProcessorTest {
         return processor(subjects, lookups, "data.test", publish);
     }
 
-    @SuppressWarnings({ "unchecked", "ReactiveStreamsUnusedPublisher" })
     private MessageSubscriberProcessor<String> processor(AtomicReference<Set<String>> subjects, AtomicInteger lookups,
             String subject,
+            Function<io.quarkiverse.reactive.messaging.nats.jetstream.client.message.Message<String>, Uni<io.quarkiverse.reactive.messaging.nats.jetstream.client.message.Message<String>>> publish) {
+        return processor(subjects, lookups, subject, 1, publish);
+    }
+
+    @SuppressWarnings({ "unchecked", "ReactiveStreamsUnusedPublisher" })
+    private MessageSubscriberProcessor<String> processor(AtomicReference<Set<String>> subjects, AtomicInteger lookups,
+            String subject, int maxInflight,
             Function<io.quarkiverse.reactive.messaging.nats.jetstream.client.message.Message<String>, Uni<io.quarkiverse.reactive.messaging.nats.jetstream.client.message.Message<String>>> publish) {
         final var streamManagement = (StreamManagement) Proxy.newProxyInstance(StreamManagement.class.getClassLoader(),
                 new Class<?>[] { StreamManagement.class },
@@ -307,7 +370,7 @@ class MessageSubscriberProcessorTest {
                     }
                     throw new UnsupportedOperationException(method.getName());
                 });
-        return new MessageSubscriberProcessor<>(configuration(subject), client);
+        return new MessageSubscriberProcessor<>(configuration(subject, maxInflight), client);
     }
 
     private static Stream stream(Set<String> subjects) {
@@ -328,8 +391,13 @@ class MessageSubscriberProcessorTest {
                 });
     }
 
-    private static PublisherChannelConfiguration configuration(String channelSubject) {
+    private static PublisherChannelConfiguration configuration(String channelSubject, int maxInflight) {
         return new PublisherChannelConfiguration() {
+            @Override
+            public int maxInflight() {
+                return maxInflight;
+            }
+
             @Override
             public @NonNull String name() {
                 return "test-out";
