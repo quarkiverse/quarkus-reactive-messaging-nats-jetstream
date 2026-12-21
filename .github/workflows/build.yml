@@ -56,6 +56,17 @@ jobs:
           java-version: 17
           cache: 'maven'
 
+      # The wrapper jar is not committed and the Maven distribution is not in setup-java's
+      # cache, so without this every run downloads both from Maven Central and a failed
+      # download breaks the build before it starts
+      - name: Cache Maven wrapper
+        uses: actions/cache@v4
+        with:
+          path: |
+            .mvn/wrapper/maven-wrapper.jar
+            ~/.m2/wrapper
+          key: maven-wrapper-${{ runner.os }}-${{ hashFiles('.mvn/wrapper/maven-wrapper.properties') }}
+
       - name: Build with Maven
         run: ./mvnw -B clean install -Dno-format
 
