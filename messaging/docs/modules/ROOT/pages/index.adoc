@@ -450,7 +450,7 @@ Each entry in the `quarkus.messaging.nats.streams` map is created (if absent) wi
 | quarkus.messaging.nats.streams.[stream-name].max-age | The maximum message age for this stream | Duration |
 | quarkus.messaging.nats.streams.[stream-name].maximum-message-size | The maximum message size for this stream | Integer |
 | quarkus.messaging.nats.streams.[stream-name].replicas | The number of replicas a message must be stored on | Integer | 1
-| quarkus.messaging.nats.streams.[stream-name].no-ack | Whether acknowledgements are disabled for this stream | Boolean | true
+| quarkus.messaging.nats.streams.[stream-name].no-ack | Whether acknowledgements are disabled for this stream | Boolean | false
 | quarkus.messaging.nats.streams.[stream-name].template-owner | The template json for this stream | String |
 | quarkus.messaging.nats.streams.[stream-name].duplicate-window | The duplicate checking window for the stream. `PT0S` (zero) means duplicate checking is not enabled | Duration |
 | quarkus.messaging.nats.streams.[stream-name].subjects | A comma separated list of the subject names bound to the stream | String |
@@ -460,7 +460,6 @@ Each entry in the `quarkus.messaging.nats.streams` map is created (if absent) wi
 | quarkus.messaging.nats.streams.[stream-name].consumer-limits | Default limits applied to consumers of this stream, as a nested group (`.max-ack-pending`, `.inactive-threshold`) | Group |
 | quarkus.messaging.nats.streams.[stream-name].mirror | Configures this stream to mirror another stream, as a nested group (`.source-name`, `.name`, `.start-sequence`, `.start-time`, `.filter-subject`, `.external.*`, `.subject-transforms`, `.consumer-source.*`) | Group |
 | quarkus.messaging.nats.streams.[stream-name].sources.[n] | Sources this stream from one or more other streams; each entry has the same shape as `mirror` | List of Group |
-| quarkus.messaging.nats.streams.[stream-name].sealed | Whether the stream is sealed (no further changes to messages allowed) | Boolean | false
 | quarkus.messaging.nats.streams.[stream-name].allow-rollup | Whether the stream allows rollup | Boolean | false
 | quarkus.messaging.nats.streams.[stream-name].allow-direct | Whether the stream allows direct message access | Boolean | false
 | quarkus.messaging.nats.streams.[stream-name].mirror-direct | Whether the stream allows higher performance and unified direct access for mirrors as well | Boolean | false
