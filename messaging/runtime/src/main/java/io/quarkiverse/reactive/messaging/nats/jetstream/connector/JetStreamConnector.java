@@ -2,10 +2,11 @@ package io.quarkiverse.reactive.messaging.nats.jetstream.connector;
 
 import static io.smallrye.reactive.messaging.annotations.ConnectorAttribute.Direction.*;
 
-import java.util.ArrayList;
-import java.util.Collection;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Flow;
 
+import jakarta.annotation.PreDestroy;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.inject.Any;
 import jakarta.enterprise.inject.Instance;
@@ -17,7 +18,9 @@ import org.eclipse.microprofile.reactive.messaging.spi.ConnectorFactory;
 
 import io.quarkiverse.reactive.messaging.nats.jetstream.connector.processors.MessageProcessor;
 import io.quarkiverse.reactive.messaging.nats.jetstream.connector.processors.MessagePublisherProcessor;
+import io.quarkiverse.reactive.messaging.nats.jetstream.connector.processors.MessagePublisherProcessorFactory;
 import io.quarkiverse.reactive.messaging.nats.jetstream.connector.processors.MessageSubscriberProcessor;
+import io.quarkiverse.reactive.messaging.nats.jetstream.connector.processors.MessageSubscriberProcessorFactory;
 import io.smallrye.reactive.messaging.annotations.ConnectorAttribute;
 import io.smallrye.reactive.messaging.connector.InboundConnector;
 import io.smallrye.reactive.messaging.connector.OutboundConnector;
@@ -46,34 +49,57 @@ public class JetStreamConnector implements InboundConnector, OutboundConnector, 
 
     private final Instance<MessagePublisherProcessor> publisherProcessors;
     private final Instance<MessageSubscriberProcessor> subscriberProcessors;
+    private final MessagePublisherProcessorFactory publisherProcessorFactory;
+    private final MessageSubscriberProcessorFactory subscriberProcessorFactory;
+
+    /**
+     * The processors handed out to SmallRye Reactive Messaging, which are the ones reporting health.
+     */
+    private final List<MessageProcessor> processors = new CopyOnWriteArrayList<>();
+
+    /**
+     * The processors created by the connector itself, because no CDI bean was registered for their channel at build
+     * time. Unlike the CDI managed ones they are stopped by the connector on shutdown.
+     */
+    private final List<MessageProcessor> unmanagedProcessors = new CopyOnWriteArrayList<>();
 
     public JetStreamConnector(@Any Instance<MessagePublisherProcessor> publisherProcessors,
-            @Any Instance<MessageSubscriberProcessor> subscriberProcessors) {
+            @Any Instance<MessageSubscriberProcessor> subscriberProcessors,
+            MessagePublisherProcessorFactory publisherProcessorFactory,
+            MessageSubscriberProcessorFactory subscriberProcessorFactory) {
         this.publisherProcessors = publisherProcessors;
         this.subscriberProcessors = subscriberProcessors;
+        this.publisherProcessorFactory = publisherProcessorFactory;
+        this.subscriberProcessorFactory = subscriberProcessorFactory;
     }
 
+    /**
+     * Uses the processor CDI bean registered at build time for the channel. A channel that is not known at build time,
+     * for example because it is only configured at runtime, gets an unmanaged processor instead.
+     */
     @SuppressWarnings("ReactiveStreamsUnusedPublisher")
     @Override
     public Flow.Publisher<? extends Message<?>> getPublisher(Config config) {
         final var channel = config.getValue(ConnectorFactory.CHANNEL_NAME_ATTRIBUTE, String.class);
-        final var instance = CDIUtils.getInstanceById(publisherProcessors, channel);
-        final MessagePublisherProcessor<?> processor = instance.get();
+        final MessagePublisherProcessor<?> processor = CDIUtils.getInstanceById(publisherProcessors, channel,
+                () -> unmanaged(publisherProcessorFactory.create(config)));
+        processors.add(processor);
         return processor.publisher();
     }
 
     @Override
     public Flow.Subscriber<? extends Message<?>> getSubscriber(Config config) {
         final var channel = config.getValue(ConnectorFactory.CHANNEL_NAME_ATTRIBUTE, String.class);
-        final var instance = CDIUtils.getInstanceById(subscriberProcessors, channel);
-        final MessageSubscriberProcessor<?> processor = instance.get();
+        final MessageSubscriberProcessor<?> processor = CDIUtils.getInstanceById(subscriberProcessors, channel,
+                () -> unmanaged(subscriberProcessorFactory.create(config)));
+        processors.add(processor);
         return processor.subscriber();
     }
 
     @Override
     public HealthReport getReadiness() {
         final HealthReport.HealthReportBuilder builder = HealthReport.builder();
-        messageProcessors().forEach(processor -> {
+        processors.forEach(processor -> {
             final var readiness = processor.readiness();
             builder.add(new HealthReport.ChannelInfo(processor.channelConfiguration().name(), readiness.healthy(),
                     readiness.message()));
@@ -84,7 +110,7 @@ public class JetStreamConnector implements InboundConnector, OutboundConnector, 
     @Override
     public HealthReport getLiveness() {
         final HealthReport.HealthReportBuilder builder = HealthReport.builder();
-        messageProcessors().forEach(processor -> {
+        processors.forEach(processor -> {
             final var liveness = processor.liveness();
             builder.add(new HealthReport.ChannelInfo(processor.channelConfiguration().name(), liveness.healthy(),
                     liveness.message()));
@@ -92,10 +118,19 @@ public class JetStreamConnector implements InboundConnector, OutboundConnector, 
         return builder.build();
     }
 
-    private Collection<MessageProcessor> messageProcessors() {
-        final var processors = new ArrayList<MessageProcessor>();
-        publisherProcessors.forEach(processors::add);
-        subscriberProcessors.forEach(processors::add);
-        return processors;
+    @PreDestroy
+    void stopUnmanagedProcessors() {
+        unmanagedProcessors.forEach(processor -> {
+            if (processor instanceof MessagePublisherProcessor<?> publisherProcessor) {
+                publisherProcessor.stop();
+            } else if (processor instanceof MessageSubscriberProcessor<?> subscriberProcessor) {
+                subscriberProcessor.stop();
+            }
+        });
+    }
+
+    private <T extends MessageProcessor> T unmanaged(T processor) {
+        unmanagedProcessors.add(processor);
+        return processor;
     }
 }
