@@ -21,5 +21,6 @@ record PublisherChannelConfigurationImpl(
         @NonNull Optional<Duration> replyTimeout,
         @NonNull Optional<Duration> replyInactiveThreshold,
         @NonNull CorrelationIdHandler replyCorrelationIdHandler,
-        @NonNull Optional<ReplyFailureHandler> replyFailureHandler) implements PublisherChannelConfiguration {
+        @NonNull Optional<ReplyFailureHandler> replyFailureHandler,
+        int maxInflight) implements PublisherChannelConfiguration {
 }

@@ -72,4 +72,14 @@ public interface PublisherChannelConfiguration extends ChannelConfiguration {
      */
     @NonNull
     Optional<ReplyFailureHandler> replyFailureHandler();
+
+    /**
+     * The maximum number of messages published concurrently. With the default of one, messages are published one
+     * after the other and stored in the order they are sent.
+     *
+     * @return the maximum number of in-flight publishes, at least one
+     */
+    default int maxInflight() {
+        return 1;
+    }
 }

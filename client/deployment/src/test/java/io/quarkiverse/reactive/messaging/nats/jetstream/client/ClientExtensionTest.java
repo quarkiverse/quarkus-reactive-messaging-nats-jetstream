@@ -167,10 +167,32 @@ public class ClientExtensionTest {
                     return CompletableFuture.completedFuture(null);
                 });
 
-        client.publish(message, "client-orders", pattern).await().atMost(TIMEOUT);
+        assertThatThrownBy(() -> client.publish(message, "client-orders", pattern).await().atMost(TIMEOUT))
+                .isInstanceOf(PublishException.class);
 
         assertThat(nack.get()).isNotNull();
         return nack.get();
+    }
+
+    @Test
+    void publishToMissingStreamFailsAndIsNotAcknowledged() {
+        final var acked = new AtomicReference<Boolean>(false);
+        final var nack = new AtomicReference<Throwable>();
+        final var message = Message.of("lost", Metadata.of(PublishHeaders.of()),
+                metadata -> {
+                    acked.set(true);
+                    return CompletableFuture.completedFuture(null);
+                },
+                (reason, metadata) -> {
+                    nack.set(reason);
+                    return CompletableFuture.completedFuture(null);
+                });
+
+        assertThatThrownBy(() -> client.publish(message, "no-such-stream", "no-such-subject").await().atMost(TIMEOUT))
+                .isInstanceOf(PublishException.class);
+
+        assertThat(nack.get()).isInstanceOf(PublishException.class);
+        assertThat(acked.get()).isFalse();
     }
 
     @Test
