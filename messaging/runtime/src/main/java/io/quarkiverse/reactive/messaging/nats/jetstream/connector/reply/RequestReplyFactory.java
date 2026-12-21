@@ -51,6 +51,6 @@ public class RequestReplyFactory implements EmitterFactory<RequestReplyImpl<Obje
 
     @PreDestroy
     public void close() {
-        emitters.forEach(RequestReplyImpl::reset);
+        emitters.forEach(RequestReplyImpl::close);
     }
 }
