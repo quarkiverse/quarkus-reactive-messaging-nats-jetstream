@@ -57,6 +57,7 @@ public class PublisherChannelConfigurationFactoryImpl implements PublisherChanne
                         "reply.correlation-id.handler", correlationIdHandlerId))
                 .replyFailureHandler(failureHandlerId.map(
                         id -> resolveHandler(failureHandlers, ReplyFailureHandler.class, channel, "reply.failure.handler", id)))
+                .maxInflight(channelConfig.getOptionalValue("max-inflight", Integer.class).orElse(1))
                 .build();
     }
 
@@ -83,6 +84,7 @@ public class PublisherChannelConfigurationFactoryImpl implements PublisherChanne
                 .replyFailureHandler(failureHandlerId.map(
                         id -> resolveHandler(failureHandlers, ReplyFailureHandler.class, name,
                                 "reply.failure.handler", id)))
+                .maxInflight(channelConfig.getMaxInflight())
                 .build();
     }
 
