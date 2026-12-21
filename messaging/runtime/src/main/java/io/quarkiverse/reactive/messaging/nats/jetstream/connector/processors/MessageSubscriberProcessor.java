@@ -92,7 +92,7 @@ public class MessageSubscriberProcessor<T> implements MessageProcessor {
         return Health.liveness(channelConfiguration.name(), client.connectionStatus(), stopped);
     }
 
-    void stop() {
+    public void stop() {
         this.stopped = true;
         cancelVerification();
     }
