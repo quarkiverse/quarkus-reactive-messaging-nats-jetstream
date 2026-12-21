@@ -36,7 +36,51 @@ class KeyValueConfigurationMapperTest {
         assertThat(configuration.limitMarkerTtl()).contains(Duration.ofSeconds(5));
     }
 
+    @Test
+    void maximumValueSizeIsMapped() {
+        final var configuration = KeyValueConfiguration.of(builder(Optional.empty())
+                .maximumValueSize(Optional.of(1024))
+                .build());
+
+        assertThat(configuration.getMaximumValueSize()).isEqualTo(1024);
+    }
+
+    @Test
+    void unsetMaximumValueSizeIsUnlimited() {
+        final var configuration = KeyValueConfiguration.of(configuration(Optional.empty()));
+
+        assertThat(configuration.getMaximumValueSize()).isEqualTo(-1);
+    }
+
+    @Test
+    void sourcesAreMapped() {
+        final var configuration = KeyValueConfiguration.of(builder(Optional.empty())
+                .sources(List.of(source("KV_first", "$KV.first.>"), source("KV_second", null)))
+                .build());
+
+        assertThat(configuration.getSources()).extracting(io.nats.client.api.Source::getName)
+                .containsExactly("KV_first", "KV_second");
+        assertThat(configuration.getSources().get(0).getFilterSubject()).isEqualTo("$KV.first.>");
+    }
+
+    private static SourceImpl source(String name, String filterSubject) {
+        return SourceImpl.builder()
+                .sourceName(name)
+                .name(name)
+                .startSequence(0)
+                .startTime(Optional.empty())
+                .filterSubject(Optional.ofNullable(filterSubject))
+                .external(Optional.empty())
+                .subjectTransforms(List.of())
+                .consumerSource(Optional.empty())
+                .build();
+    }
+
     private static KeyValueConfiguration configuration(Optional<Duration> limitMarkerTtl) {
+        return builder(limitMarkerTtl).build();
+    }
+
+    private static KeyValueConfigurationImpl.KeyValueConfigurationImplBuilder builder(Optional<Duration> limitMarkerTtl) {
         return KeyValueConfigurationImpl.builder()
                 .bucketName("test")
                 .description(Optional.empty())
@@ -52,7 +96,6 @@ class KeyValueConfigurationMapperTest {
                 .mirror(Optional.empty())
                 .limitMarkerTtl(limitMarkerTtl)
                 .sources(List.of())
-                .republish(Optional.empty())
-                .build();
+                .republish(Optional.empty());
     }
 }

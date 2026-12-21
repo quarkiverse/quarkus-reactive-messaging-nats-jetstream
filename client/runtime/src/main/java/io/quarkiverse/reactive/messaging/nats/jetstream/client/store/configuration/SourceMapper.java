@@ -2,16 +2,37 @@ package io.quarkiverse.reactive.messaging.nats.jetstream.client.store.configurat
 
 import org.mapstruct.Mapper;
 import org.mapstruct.Mapping;
+import org.mapstruct.NullValueMappingStrategy;
+import org.mapstruct.factory.Mappers;
 
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.stream.configuration.Source;
 
-@Mapper(uses = { ExternalMapper.class, ConsumerSourceMapper.class, SubjectTransformMapper.class, OptionalMapper.class })
+@Mapper(uses = { ExternalMapper.class, ConsumerSourceMapper.class, SubjectTransformMapper.class,
+        OptionalMapper.class }, nullValueIterableMappingStrategy = NullValueMappingStrategy.RETURN_DEFAULT)
 interface SourceMapper {
 
     @Mapping(target = "startSequence", source = "startSeq")
     SourceImpl map(io.nats.client.api.Source source);
 
-    io.nats.client.api.Source map(Source source);
+    default io.nats.client.api.Source map(Source source) {
+        if (source == null) {
+            return null;
+        }
+        final var externalMapper = Mappers.getMapper(ExternalMapper.class);
+        final var subjectTransformMapper = Mappers.getMapper(SubjectTransformMapper.class);
+        return io.nats.client.api.Source.builder()
+                .name(source.name())
+                .startSeq(source.startSequence())
+                .startTime(source.startTime().orElse(null))
+                .filterSubject(source.filterSubject().orElse(null))
+                .external(source.external().map(externalMapper::map).orElse(null))
+                .subjectTransforms(source.subjectTransforms().stream().map(subjectTransformMapper::map).toList())
+                .consumerSource(source.consumerSource()
+                        .map(consumerSource -> new io.nats.client.api.ConsumerSource(consumerSource.name(),
+                                consumerSource.deliverSubject()))
+                        .orElse(null))
+                .build();
+    }
 
     @Mapping(target = "sourceName", expression = "java(source.sourceName())")
     @Mapping(target = "name", expression = "java(source.name())")
