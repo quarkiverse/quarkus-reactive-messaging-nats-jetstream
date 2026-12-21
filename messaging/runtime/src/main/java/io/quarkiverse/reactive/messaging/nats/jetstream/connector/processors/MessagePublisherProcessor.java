@@ -89,11 +89,21 @@ public class MessagePublisherProcessor<T> implements MessageProcessor {
     }
 
     private Multi<Message<T>> subscribe() {
-        return channelConfiguration.<T> payloadType()
+        return channelConfiguration.payloadType()
+                .map(MessagePublisherProcessor::<T> payloadClass)
                 .map(payloadType -> client.subscribe(channelConfiguration.stream(), channelConfiguration.getConsumer(),
                         channelConfiguration.timeout(), channelConfiguration.batchSize(), payloadType))
                 .orElseGet(() -> client.<T> subscribe(channelConfiguration.stream(), channelConfiguration.getConsumer(),
                         channelConfiguration.timeout(), channelConfiguration.batchSize()))
                 .map(Messages::incoming);
+    }
+
+    /**
+     * The payload type is configured per channel, so nothing checks that it matches the payload type of the channel's
+     * {@code @Incoming} method: like the deserialized payload itself, it is taken on trust.
+     */
+    @SuppressWarnings("unchecked")
+    private static <T> Class<T> payloadClass(Class<?> payloadType) {
+        return (Class<T>) payloadType;
     }
 }
