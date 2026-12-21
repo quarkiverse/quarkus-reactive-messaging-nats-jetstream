@@ -3,6 +3,7 @@ package io.quarkiverse.reactive.messaging.nats.jetstream.connector.deployment;
 import static io.quarkiverse.reactive.messaging.nats.jetstream.connector.JetStreamConnector.CONNECTOR_NAME;
 
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Set;
 
 import jakarta.inject.Singleton;
@@ -29,6 +30,7 @@ import io.quarkus.arc.deployment.SyntheticBeanBuildItem;
 import io.quarkus.deployment.annotations.BuildProducer;
 import io.quarkus.deployment.annotations.BuildStep;
 import io.quarkus.deployment.builditem.FeatureBuildItem;
+import io.quarkus.smallrye.reactivemessaging.deployment.items.ConnectorManagedChannelBuildItem;
 import io.smallrye.common.annotation.Identifier;
 
 class JetStreamProcessor {
@@ -37,6 +39,7 @@ class JetStreamProcessor {
     private static final String OUTGOING_PREFIX = "mp.messaging.outgoing.";
     private static final String CONNECTOR_SUFFIX = ".connector";
     private static final String CONCURRENCY_SUFFIX = ".concurrency";
+    private static final String ENABLED_SUFFIX = ".enabled";
     private static final String CONCURRENCY_SEPARATOR = "$";
 
     @BuildStep
@@ -58,15 +61,17 @@ class JetStreamProcessor {
 
     /**
      * Registers one {@code @Singleton} {@link MessagePublisherProcessor} CDI bean per incoming channel and one
-     * {@link MessageSubscriberProcessor} per outgoing channel that is configured with this connector. Each is
+     * {@link MessageSubscriberProcessor} per outgoing channel that is managed by this connector, either because it is
+     * configured with it or because Quarkus attached an orphan channel to it. Disabled channels are skipped. Each is
      * qualified with {@code @Identifier(channel-name)} and looked up by the connector when SmallRye asks for the
      * channel's publisher or subscriber. Being CDI managed, a processor is stopped by
      * {@link MessageProcessorBeanDestroyer} on application shutdown. {@code @Singleton} is used instead of
      * {@code @ApplicationScoped} so no client proxy is needed for the generic processor classes.
      */
     @BuildStep
-    void createProcessors(BuildProducer<SyntheticBeanBuildItem> syntheticBeans) {
-        for (String channel : channelNames(INCOMING_PREFIX)) {
+    void createProcessors(List<ConnectorManagedChannelBuildItem> managedChannels,
+            BuildProducer<SyntheticBeanBuildItem> syntheticBeans) {
+        for (String channel : channelNames(INCOMING_PREFIX, managedChannels)) {
             final var concurrency = concurrency(channel);
             if (concurrency <= 1) {
                 syntheticBeans.produce(publisherProcessor(channel, channel, null));
@@ -77,7 +82,7 @@ class JetStreamProcessor {
                 }
             }
         }
-        for (String channel : channelNames(OUTGOING_PREFIX)) {
+        for (String channel : channelNames(OUTGOING_PREFIX, managedChannels)) {
             syntheticBeans.produce(SyntheticBeanBuildItem.configure(MessageSubscriberProcessor.class)
                     .types(MessageSubscriberProcessor.class)
                     .scope(Singleton.class)
@@ -119,19 +124,27 @@ class JetStreamProcessor {
      * {@code concurrency} attribute. Defaults to one, i.e. no concurrency.
      */
     private int concurrency(String channel) {
-        final var config = ConfigProvider.getConfig();
-        final var propertyName = INCOMING_PREFIX
-                + (channel.contains(".") ? "\"" + channel + "\"" : channel) + CONCURRENCY_SUFFIX;
-        return config.getOptionalValue(propertyName, Integer.class).orElse(1);
+        return ConfigProvider.getConfig().getOptionalValue(propertyName(INCOMING_PREFIX, channel, CONCURRENCY_SUFFIX),
+                Integer.class).orElse(1);
+    }
+
+    private boolean isEnabled(String prefix, String channel) {
+        return ConfigProvider.getConfig().getOptionalValue(propertyName(prefix, channel, ENABLED_SUFFIX), Boolean.class)
+                .orElse(true);
+    }
+
+    private static String propertyName(String prefix, String channel, String suffix) {
+        return prefix + (channel.contains(".") ? "\"" + channel + "\"" : channel) + suffix;
     }
 
     /**
-     * Discovers the channels under the given prefix ({@code mp.messaging.incoming.} or {@code mp.messaging.outgoing.})
-     * whose {@code connector} attribute is this connector. Channels that are only defined at runtime (for example
-     * through environment variables alone) are not visible here; the connector falls back to an unmanaged processor
+     * Discovers the enabled channels under the given prefix ({@code mp.messaging.incoming.} or
+     * {@code mp.messaging.outgoing.}) that are managed by this connector: those whose {@code connector} attribute is
+     * this connector, and the orphan channels Quarkus attaches to it. Channels that are only defined at runtime (for
+     * example through environment variables alone) are not visible here; the connector creates an unmanaged processor
      * for those.
      */
-    private Set<String> channelNames(String prefix) {
+    private Set<String> channelNames(String prefix, List<ConnectorManagedChannelBuildItem> managedChannels) {
         final var config = ConfigProvider.getConfig();
         final Set<String> names = new LinkedHashSet<>();
         for (String propertyName : config.getPropertyNames()) {
@@ -146,6 +159,12 @@ class JetStreamProcessor {
                 }
             }
         }
+        final var incoming = INCOMING_PREFIX.equals(prefix);
+        managedChannels.stream()
+                .filter(channel -> CONNECTOR_NAME.equals(channel.getConnector()))
+                .filter(channel -> channel.isIncoming() == incoming)
+                .forEach(channel -> names.add(channel.getName()));
+        names.removeIf(name -> !isEnabled(prefix, name));
         return names;
     }
 }
