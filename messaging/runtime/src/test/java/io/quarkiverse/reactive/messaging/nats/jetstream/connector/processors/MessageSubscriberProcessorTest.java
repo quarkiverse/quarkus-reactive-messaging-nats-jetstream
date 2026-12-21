@@ -276,7 +276,7 @@ class MessageSubscriberProcessorTest {
             await().atMost(Duration.ofSeconds(5)).until(() -> started.size() == 1);
             await().during(Duration.ofMillis(200)).atMost(Duration.ofSeconds(1)).until(() -> started.size() == 1);
 
-            publishes.getFirst().complete(null);
+            publishes.get(0).complete(null);
 
             await().atMost(Duration.ofSeconds(5)).until(() -> started.size() == 2);
             assertThat(started).containsExactly("first", "second");

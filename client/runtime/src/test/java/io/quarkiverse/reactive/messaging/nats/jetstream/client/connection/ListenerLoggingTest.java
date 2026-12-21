@@ -58,7 +58,7 @@ class ListenerLoggingTest {
                 1L, "nats://localhost:4222");
 
         assertThat(records).hasSize(1);
-        assertThat(records.getFirst().getMessage()).contains("disconnected");
+        assertThat(records.get(0).getMessage()).contains("disconnected");
     }
 
     @Test
@@ -68,8 +68,8 @@ class ListenerLoggingTest {
         ErrorListener.of().exceptionOccurred(connection(), exception);
 
         assertThat(records).hasSize(1);
-        assertThat(records.getFirst().getLevel()).isEqualTo(Level.WARNING);
-        assertThat(records.getFirst().getThrown()).isSameAs(exception);
+        assertThat(records.get(0).getLevel()).isEqualTo(Level.WARNING);
+        assertThat(records.get(0).getThrown()).isSameAs(exception);
     }
 
     @Test
@@ -77,7 +77,7 @@ class ListenerLoggingTest {
         ErrorListener.of().pullStatusError(connection(), null, new io.nats.client.support.Status(409, "Consumer Deleted"));
 
         assertThat(records).hasSize(1);
-        assertThat(records.getFirst().getLevel()).isEqualTo(Level.WARNING);
+        assertThat(records.get(0).getLevel()).isEqualTo(Level.WARNING);
     }
 
     private static Connection connection() {
