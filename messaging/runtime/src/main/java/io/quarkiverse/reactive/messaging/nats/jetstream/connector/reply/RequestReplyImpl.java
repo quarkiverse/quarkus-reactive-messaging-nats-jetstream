@@ -25,7 +25,6 @@ import io.quarkiverse.reactive.messaging.nats.jetstream.connector.message.Messag
 import io.smallrye.mutiny.Uni;
 import io.smallrye.mutiny.subscription.Cancellable;
 import io.smallrye.mutiny.tuples.Tuple2;
-import io.smallrye.mutiny.unchecked.Unchecked;
 import io.smallrye.reactive.messaging.EmitterConfiguration;
 import io.smallrye.reactive.messaging.providers.extension.MutinyEmitterImpl;
 import io.smallrye.reactive.messaging.providers.helpers.CDIUtils;
@@ -43,8 +42,7 @@ public class RequestReplyImpl<Req, Rep> extends MutinyEmitterImpl<Req> implement
     private final PublisherChannelConfiguration channelConfiguration;
     private final Map<String, PendingReply<Rep>> pendingReplies;
 
-    private final AtomicReference<Consumer> consumerReference = new AtomicReference<>();
-    private final AtomicReference<Cancellable> subscriptionReference = new AtomicReference<>();
+    private final AtomicReference<Uni<ReplySubscription>> subscriptionReference = new AtomicReference<>();
 
     public RequestReplyImpl(final EmitterConfiguration config,
             final Instance<Client> clients,
@@ -66,28 +64,36 @@ public class RequestReplyImpl<Req, Rep> extends MutinyEmitterImpl<Req> implement
         return pendingReplies;
     }
 
+    /**
+     * The correlation id is generated and the pending reply registered per subscription, so that a resubscription
+     * (for example a retry after a timeout) is a new request with its own pending reply.
+     */
     @Override
     public <M extends Message<? extends Req>> Uni<Message<Rep>> request(final M message) {
         final var timeout = timeout();
-        final var pendingReply = PendingReply.<Rep> builder()
-                .correlationId(channelConfiguration.replyCorrelationIdHandler().generate())
-                .createdAt(Instant.now()).future(new CompletableFuture<>()).build();
-        pendingReplies.put(pendingReply.correlationId(), pendingReply);
-        return subscribe()
-                .chain(subscription -> {
-                    final var publish = sendMessage(withCorrelationId(message, pendingReply.correlationId()))
-                            .onItem().invoke(() -> log.debugf("Published request with correlation id '%s' on channel '%s'",
-                                    pendingReply.correlationId(), channelConfiguration.name()))
-                            .onFailure()
-                            .transform(failure -> new PublishException(
-                                    String.format("Failed to publish request on channel '%s'", channelConfiguration.name()),
-                                    failure));
-                    final var reply = Uni.createFrom().completionStage(pendingReply.future());
-                    return Uni.combine().all().unis(publish, reply).asTuple().map(Tuple2::getItem2);
-                })
-                .ifNoItem().after(timeout)
-                .failWith(() -> new TimeoutException(pendingReply.correlationId(), timeout().toMillis()))
-                .onTermination().invoke(() -> pendingReplies.remove(pendingReply.correlationId()));
+        return Uni.createFrom().deferred(() -> {
+            final var pendingReply = PendingReply.<Rep> builder()
+                    .correlationId(channelConfiguration.replyCorrelationIdHandler().generate())
+                    .createdAt(Instant.now()).future(new CompletableFuture<>()).build();
+            pendingReplies.put(pendingReply.correlationId(), pendingReply);
+            return subscription()
+                    .chain(subscription -> {
+                        final var publish = sendMessage(withCorrelationId(message, pendingReply.correlationId()))
+                                .onItem()
+                                .invoke(() -> log.debugf("Published request with correlation id '%s' on channel '%s'",
+                                        pendingReply.correlationId(), channelConfiguration.name()))
+                                .onFailure()
+                                .transform(failure -> new PublishException(
+                                        String.format("Failed to publish request on channel '%s'",
+                                                channelConfiguration.name()),
+                                        failure));
+                        final var reply = Uni.createFrom().completionStage(pendingReply.future());
+                        return Uni.combine().all().unis(publish, reply).asTuple().map(Tuple2::getItem2);
+                    })
+                    .ifNoItem().after(timeout)
+                    .failWith(() -> new TimeoutException(pendingReply.correlationId(), timeout.toMillis()))
+                    .onTermination().invoke(() -> pendingReplies.remove(pendingReply.correlationId()));
+        });
     }
 
     @SuppressWarnings("unchecked")
@@ -148,46 +154,56 @@ public class RequestReplyImpl<Req, Rep> extends MutinyEmitterImpl<Req> implement
         }
     }
 
-    private void onSubscriptionFailure(final Throwable failure) {
+    /**
+     * The reply subscription shared by all requests, created on the first request. Creating it is asynchronous and
+     * happens once: concurrent first requests wait for the same in-flight creation. A failed creation is forgotten, so
+     * the next request tries again.
+     */
+    private Uni<ReplySubscription> subscription() {
+        while (true) {
+            final var existing = subscriptionReference.get();
+            if (existing != null) {
+                return existing;
+            }
+            final var self = new AtomicReference<Uni<ReplySubscription>>();
+            final Uni<ReplySubscription> created = Uni.createFrom().deferred(() -> startSubscription(self))
+                    .onFailure().invoke(failure -> subscriptionReference.compareAndSet(self.get(), null))
+                    .memoize().indefinitely();
+            self.set(created);
+            if (subscriptionReference.compareAndSet(null, created)) {
+                return created;
+            }
+        }
+    }
+
+    private Uni<ReplySubscription> startSubscription(AtomicReference<Uni<ReplySubscription>> self) {
+        final Client client = client();
+        return addConsumer(client).map(consumer -> {
+            log.debugf("Starting reply subscription of consumer '%s' for channel '%s'", consumer.name(),
+                    channelConfiguration.name());
+            try {
+                final var cancellable = client.<Rep> subscribe(channelConfiguration.stream(), consumer.name())
+                        .map(Messages::incoming)
+                        .subscribe().with(this::onReply, failure -> onSubscriptionFailure(self.get(), failure));
+                return new ReplySubscription(client, consumer, cancellable);
+            } catch (RuntimeException failure) {
+                deleteConsumer(client, consumer);
+                throw failure;
+            }
+        });
+    }
+
+    private void onSubscriptionFailure(final Uni<ReplySubscription> subscription, final Throwable failure) {
         log.warnf(failure,
                 "JetStream request/reply reply consumer for channel '%s' failed; it will restart on the next request",
                 channelConfiguration.name());
-        reset();
+        if (subscriptionReference.compareAndSet(subscription, null)) {
+            stop(subscription);
+        }
     }
 
-    private Uni<Cancellable> subscribe() {
-        return Uni.createFrom().item(Unchecked.supplier(
-                () -> CDIUtils.getInstanceById(clients, channelConfiguration.datasource().orElse(DEFAULT_DATASOURCE)).get()))
-                .chain(client -> getConsumer(client).map(consumer -> Tuple2.of(client, consumer)))
-                .chain(tuple -> getSubscription(tuple.getItem1(), tuple.getItem2()))
-                .onFailure().invoke(this::reset);
-    }
-
-    private Uni<Cancellable> getSubscription(Client client, Consumer consumer) {
-        return Uni.createFrom().item(Unchecked.supplier(() -> subscriptionReference.updateAndGet(subscription -> {
-            if (subscription == null) {
-                return startSubscription(client, consumer).await().indefinitely();
-            }
-            return subscription;
-        })));
-    }
-
-    private Uni<Cancellable> startSubscription(Client client, Consumer consumer) {
-        log.debugf("Starting reply subscription of consumer '%s' for channel '%s'", consumer.name(),
-                channelConfiguration.name());
-        return Uni.createFrom()
-                .item(Unchecked.supplier(() -> client.<Rep> subscribe(channelConfiguration.stream(), consumer.name())
-                        .map(Messages::incoming)
-                        .subscribe().with(this::onReply, this::onSubscriptionFailure)));
-    }
-
-    private Uni<Consumer> getConsumer(Client client) {
-        return Uni.createFrom().item(Unchecked.supplier(() -> consumerReference.updateAndGet(consumer -> {
-            if (consumer == null) {
-                return addConsumer(client).await().indefinitely();
-            }
-            return consumer;
-        })));
+    private Client client() {
+        return CDIUtils.getInstanceById(clients, channelConfiguration.datasource().orElse(DEFAULT_DATASOURCE)).get();
     }
 
     private Uni<Consumer> addConsumer(Client client) {
@@ -200,26 +216,55 @@ public class RequestReplyImpl<Req, Rep> extends MutinyEmitterImpl<Req> implement
                         channelConfiguration.name()));
     }
 
-    @SuppressWarnings("ReactiveStreamsUnusedPublisher")
-    void reset() {
-        subscriptionReference.updateAndGet(subscription -> {
-            if (subscription != null) {
-                try {
-                    subscription.cancel();
-                } catch (RuntimeException ignored) {
-                    // best effort only
-                }
+    /**
+     * Cancels the reply subscription and deletes its consumer. The next request creates a new one.
+     */
+    public void reset() {
+        final var subscription = subscriptionReference.getAndSet(null);
+        if (subscription != null) {
+            stop(subscription);
+        }
+    }
+
+    /**
+     * Resets the reply subscription and fails all outstanding requests.
+     */
+    public void close() {
+        reset();
+        final var failure = new IllegalStateException(
+                String.format("Request/reply emitter of channel '%s' is closed", channelConfiguration.name()));
+        pendingReplies.values().forEach(pending -> pending.fail(failure));
+    }
+
+    /**
+     * Stops a reply subscription once it is created, or right away if it already is. A subscription that failed to be
+     * created has nothing to stop.
+     */
+    private void stop(final Uni<ReplySubscription> subscription) {
+        subscription.subscribe().with(replySubscription -> {
+            try {
+                replySubscription.cancellable().cancel();
+            } catch (RuntimeException e) {
+                log.debugf(e, "Failed to cancel reply subscription of channel '%s'", channelConfiguration.name());
             }
-            return null;
+            deleteConsumer(replySubscription.client(), replySubscription.consumer());
+        }, failure -> {
+            // the subscription was never created
         });
-        consumerReference.updateAndGet(consumer -> {
-            if (consumer != null) {
-                final var client = CDIUtils
-                        .getInstanceById(clients, channelConfiguration.datasource().orElse(DEFAULT_DATASOURCE)).get();
-                client.consumerManagement(channelConfiguration.stream()).delete(consumer.name());
-            }
-            return null;
-        });
+    }
+
+    private void deleteConsumer(final Client client, final Consumer consumer) {
+        try {
+            client.consumerManagement(channelConfiguration.stream()).delete(consumer.name()).subscribe().with(
+                    unused -> log.debugf("Deleted reply consumer '%s' for channel '%s'", consumer.name(),
+                            channelConfiguration.name()),
+                    failure -> log.debugf(failure, "Failed to delete reply consumer '%s' for channel '%s'; NATS "
+                            + "reclaims it once it is inactive", consumer.name(), channelConfiguration.name()));
+        } catch (RuntimeException e) {
+            // for example the client is already closed on shutdown
+            log.debugf(e, "Failed to delete reply consumer '%s' for channel '%s'; NATS reclaims it once it is inactive",
+                    consumer.name(), channelConfiguration.name());
+        }
     }
 
     private void ackQuietly(final Message<Rep> message) {
@@ -236,5 +281,8 @@ public class RequestReplyImpl<Req, Rep> extends MutinyEmitterImpl<Req> implement
         } catch (RuntimeException e) {
             log.debugf(e, "Failed to start acknowledging reply message");
         }
+    }
+
+    private record ReplySubscription(Client client, Consumer consumer, Cancellable cancellable) {
     }
 }

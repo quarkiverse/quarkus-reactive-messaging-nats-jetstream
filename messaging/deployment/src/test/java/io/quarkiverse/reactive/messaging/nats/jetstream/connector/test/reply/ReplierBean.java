@@ -1,5 +1,7 @@
 package io.quarkiverse.reactive.messaging.nats.jetstream.connector.test.reply;
 
+import java.time.Duration;
+
 import jakarta.enterprise.context.ApplicationScoped;
 
 import org.eclipse.microprofile.reactive.messaging.Incoming;
@@ -23,9 +25,11 @@ public class ReplierBean {
     public Uni<Message<String>> reply(Message<String> msg) {
         logger.infof("Replying to request '%s' with correlation id '%s'", msg.getPayload(),
                 msg.getMetadata(MessageHeaders.class).flatMap(MessageHeaders::correlationId).orElse("?"));
-        return Uni.createFrom().completionStage(msg.ack())
+        final var reply = Uni.createFrom().completionStage(msg.ack())
                 .chain(() -> Uni.createFrom().item(
                         Message.of("echo:" + msg.getPayload()).withMetadata(msg.getMetadata())));
+        // Requests of concurrent requestors are held back, so that they are all in flight at the same time
+        return msg.getPayload().startsWith("concurrent-") ? reply.onItem().delayIt().by(Duration.ofMillis(500)) : reply;
     }
 
 }
