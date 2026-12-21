@@ -39,7 +39,7 @@ interface StreamConfigurationMapper {
     @Mapping(target = "maximumMessageSize", expression = "java(source.maximumMessageSize().orElse(-1))")
     @Mapping(target = "storageType", expression = "java(storageTypeMapper.map(source.storageType()))")
     @Mapping(target = "replicas", expression = "java(source.replicas())")
-    @Mapping(target = "noAck", constant = "false")
+    @Mapping(target = "noAck", expression = "java(source.noAck())")
     @Mapping(target = "templateOwner", expression = "java(source.templateOwner().orElse(null))")
     @Mapping(target = "discardPolicy", expression = "java(Mappers.getMapper(DiscardPolicyMapper.class).map(source.discardPolicy()))")
     @Mapping(target = "duplicateWindow", expression = "java(source.duplicateWindow().orElse(java.time.Duration.ZERO))")
@@ -88,7 +88,7 @@ interface StreamConfigurationMapper {
     @Mapping(target = "maximumMessageSize", expression = "java(source.maximumMessageSize())")
     @Mapping(target = "storageType", expression = "java(source.storageType())")
     @Mapping(target = "replicas", expression = "java(source.replicas())")
-    @Mapping(target = "noAck", constant = "false")
+    @Mapping(target = "noAck", expression = "java(source.noAck())")
     @Mapping(target = "templateOwner", expression = "java(source.templateOwner())")
     @Mapping(target = "discardPolicy", expression = "java(source.discardPolicy())")
     @Mapping(target = "duplicateWindow", expression = "java(source.duplicateWindow())")
@@ -113,7 +113,6 @@ interface StreamConfigurationMapper {
     @Mapping(target = "persistMode", expression = "java(source.persistMode())")
     @Mapping(target = "sources", expression = "java(source.sources())")
     @Mapping(target = "subjectTransform", expression = "java(source.subjectTransform().map(subjectTransformMapper::to))")
-    @Mapping(target = "sealed", expression = "java(source.sealed())")
     StreamConfigurationImpl map(StreamConfiguration source, List<String> subjects);
 
     default Optional<DiscardPolicy> map(io.nats.client.api.DiscardPolicy value) {
