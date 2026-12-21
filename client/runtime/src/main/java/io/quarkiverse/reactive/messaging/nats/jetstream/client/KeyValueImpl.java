@@ -23,6 +23,7 @@ class KeyValueImpl implements KeyValue {
     private final String bucketName;
     private final NativeConnection connection;
     private final Context context;
+    private volatile NativeKeyValue nativeKeyValue;
 
     @Override
     public @NonNull String bucketName() {
@@ -31,7 +32,7 @@ class KeyValueImpl implements KeyValue {
 
     @Override
     public @NonNull Uni<KeyValueEntry> get(@NonNull String key) {
-        return keyValue(bucketName)
+        return keyValue()
                 .chain(keyValue -> Uni.createFrom().item(Unchecked.supplier(() -> keyValue.get(key))))
                 .map(KeyValueEntry::of)
                 .onFailure().transform(KeyValueException::new)
@@ -41,7 +42,7 @@ class KeyValueImpl implements KeyValue {
 
     @Override
     public @NonNull Uni<KeyValueEntry> get(@NonNull String key, long revision) {
-        return keyValue(bucketName)
+        return keyValue()
                 .chain(keyValue -> Uni.createFrom().item(Unchecked.supplier(() -> keyValue.get(key, revision))))
                 .map(KeyValueEntry::of)
                 .onFailure().transform(KeyValueException::new)
@@ -51,9 +52,10 @@ class KeyValueImpl implements KeyValue {
 
     @Override
     public @NonNull Uni<KeyValueEntry> put(@NonNull String key, byte[] value) {
-        return keyValue(bucketName)
-                .chain(keyValue -> Uni.createFrom().item(Unchecked.supplier(() -> keyValue.put(key, value))))
-                .chain(revision -> get(key, revision))
+        return keyValue()
+                .chain(keyValue -> Uni.createFrom()
+                        .item(Unchecked.supplier(() -> keyValue.get(key, keyValue.put(key, value)))))
+                .map(KeyValueEntry::of)
                 .onFailure().transform(KeyValueException::new)
                 .runSubscriptionOn(threadPool())
                 .emitOn(this::runOnContext);
@@ -61,9 +63,10 @@ class KeyValueImpl implements KeyValue {
 
     @Override
     public @NonNull Uni<KeyValueEntry> create(@NonNull String key, byte[] value) {
-        return keyValue(bucketName)
-                .chain(keyValue -> Uni.createFrom().item(Unchecked.supplier(() -> keyValue.create(key, value))))
-                .chain(revision -> get(key, revision))
+        return keyValue()
+                .chain(keyValue -> Uni.createFrom()
+                        .item(Unchecked.supplier(() -> keyValue.get(key, keyValue.create(key, value)))))
+                .map(KeyValueEntry::of)
                 .onFailure().transform(KeyValueException::new)
                 .runSubscriptionOn(threadPool())
                 .emitOn(this::runOnContext);
@@ -71,10 +74,10 @@ class KeyValueImpl implements KeyValue {
 
     @Override
     public @NonNull Uni<KeyValueEntry> create(@NonNull String key, byte[] value, @NonNull Duration ttl) {
-        return keyValue(bucketName)
+        return keyValue()
                 .chain(keyValue -> Uni.createFrom()
-                        .item(Unchecked.supplier(() -> keyValue.create(key, value, messageTtl(ttl)))))
-                .chain(revision -> get(key, revision))
+                        .item(Unchecked.supplier(() -> keyValue.get(key, keyValue.create(key, value, messageTtl(ttl))))))
+                .map(KeyValueEntry::of)
                 .onFailure().transform(KeyValueException::new)
                 .runSubscriptionOn(threadPool())
                 .emitOn(this::runOnContext);
@@ -82,7 +85,7 @@ class KeyValueImpl implements KeyValue {
 
     @Override
     public @NonNull Uni<Void> delete(@NonNull String key) {
-        return keyValue(bucketName)
+        return keyValue()
                 .chain(keyValue -> Uni.createFrom().item(Unchecked.supplier(() -> {
                     keyValue.delete(key);
                     return keyValue;
@@ -95,7 +98,7 @@ class KeyValueImpl implements KeyValue {
 
     @Override
     public @NonNull Uni<Void> delete(@NonNull String key, long expectedRevision) {
-        return keyValue(bucketName)
+        return keyValue()
                 .chain(keyValue -> Uni.createFrom().item(Unchecked.supplier(() -> {
                     keyValue.delete(key, expectedRevision);
                     return keyValue;
@@ -108,7 +111,7 @@ class KeyValueImpl implements KeyValue {
 
     @Override
     public @NonNull Uni<Void> purge(@NonNull String key) {
-        return keyValue(bucketName)
+        return keyValue()
                 .chain(keyValue -> Uni.createFrom().item(Unchecked.supplier(() -> {
                     keyValue.purge(key);
                     return keyValue;
@@ -121,7 +124,7 @@ class KeyValueImpl implements KeyValue {
 
     @Override
     public @NonNull Uni<Void> purge(@NonNull String key, long expectedRevision) {
-        return keyValue(bucketName)
+        return keyValue()
                 .chain(keyValue -> Uni.createFrom().item(Unchecked.supplier(() -> {
                     keyValue.purge(key, expectedRevision);
                     return keyValue;
@@ -134,7 +137,7 @@ class KeyValueImpl implements KeyValue {
 
     @Override
     public @NonNull Uni<Void> purge(@NonNull String key, @NonNull Duration ttl) {
-        return keyValue(bucketName)
+        return keyValue()
                 .chain(keyValue -> Uni.createFrom().item(Unchecked.supplier(() -> {
                     keyValue.purge(key, messageTtl(ttl));
                     return keyValue;
@@ -147,7 +150,7 @@ class KeyValueImpl implements KeyValue {
 
     @Override
     public @NonNull Multi<String> keys() {
-        return keyValue(bucketName)
+        return keyValue()
                 .chain(keyValue -> Uni.createFrom().item(Unchecked.supplier(keyValue::keys)))
                 .onItem().transformToMulti(keys -> Multi.createFrom().iterable(keys))
                 .onFailure().transform(KeyValueException::new)
@@ -157,7 +160,7 @@ class KeyValueImpl implements KeyValue {
 
     @Override
     public @NonNull Uni<KeyValueStatus> status() {
-        return keyValue(bucketName)
+        return keyValue()
                 .chain(keyValue -> Uni.createFrom().item(Unchecked.supplier(keyValue::getStatus)))
                 .map(KeyValueStatus::of)
                 .onFailure().transform(KeyValueException::new)
@@ -180,17 +183,20 @@ class KeyValueImpl implements KeyValue {
         return MessageTtl.seconds((int) seconds);
     }
 
-    private @NonNull Uni<NativeKeyValue> keyValue(@NonNull final String bucketName) {
-        return jetStreamManagement()
-                .chain(jetStreamManagement -> Uni.createFrom()
-                        .item(Unchecked.supplier(() -> jetStreamManagement.keyValue(bucketName))))
-                .map(NativeKeyValue::of);
-    }
-
-    @SuppressWarnings("resource")
-    private @NonNull Uni<NativeJetStreamManagement> jetStreamManagement() {
-        return Uni.createFrom().item(Unchecked.supplier(connection()::jetStreamManagement))
-                .map(NativeJetStreamManagement::of);
+    /**
+     * The native key-value handle of the bucket, created on first use and reused afterwards: creating it requests the
+     * stream info of the bucket. jnats key-value handles are thread-safe. A failed creation is not cached.
+     */
+    private @NonNull Uni<NativeKeyValue> keyValue() {
+        return Uni.createFrom().item(Unchecked.supplier(() -> {
+            var keyValue = nativeKeyValue;
+            if (keyValue == null) {
+                keyValue = NativeKeyValue.of(NativeJetStreamManagement.of(connection().jetStreamManagement())
+                        .keyValue(bucketName));
+                nativeKeyValue = keyValue;
+            }
+            return keyValue;
+        }));
     }
 
     private @NonNull NativeConnection connection() {
