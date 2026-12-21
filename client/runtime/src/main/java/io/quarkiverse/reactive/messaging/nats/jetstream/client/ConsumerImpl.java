@@ -13,6 +13,7 @@ import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
 import io.nats.client.*;
+import io.nats.client.api.ConsumerInfo;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.connection.NativeConnection;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.consumer.*;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.consumer.Consumer;
@@ -239,18 +240,31 @@ class ConsumerImpl implements Consumer {
                     emitter.complete(io.quarkiverse.reactive.messaging.nats.jetstream.client.message.Message.of(
                             NativeMessage.of(message),
                             context,
-                            ConsumerConfiguration.of(consumerContext.getConsumerInfo().getConsumerConfiguration())));
+                            ConsumerConfiguration.of(consumerInfo(consumerContext).getConsumerConfiguration())));
                 } else {
                     emitter.complete(null);
                 }
             } catch (JetStreamStatusException e) {
                 emitter.fail(e);
-            } catch (IllegalStateException | InterruptedException e) {
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                emitter.complete(null);
+            } catch (IllegalStateException e) {
                 emitter.complete(null);
             } catch (Exception e) {
                 emitter.fail(e);
             }
         });
+    }
+
+    /**
+     * The consumer context already read the consumer info when it was created (always for a named consumer), so it
+     * is not requested from the server again.
+     */
+    private @NonNull ConsumerInfo consumerInfo(@NonNull final NativeConsumerContext consumerContext)
+            throws IOException, JetStreamApiException {
+        final var cached = consumerContext.getCachedConsumerInfo();
+        return cached != null ? cached : consumerContext.getConsumerInfo();
     }
 
     private @NonNull Multi<Message<byte[]>> fetch(
