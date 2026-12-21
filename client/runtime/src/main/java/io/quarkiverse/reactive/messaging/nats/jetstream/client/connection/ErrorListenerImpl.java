@@ -16,7 +16,7 @@ class ErrorListenerImpl implements ErrorListener {
 
     @Override
     public void exceptionOccurred(io.nats.client.Connection conn, Exception exp) {
-        log.debugf("Caught exception connecting to %s with message: %s", conn.getServers(), exp.getMessage());
+        log.warnf(exp, "Exception occurred on the NATS connection to %s", conn.getServers());
     }
 
     @Override
@@ -41,6 +41,6 @@ class ErrorListenerImpl implements ErrorListener {
 
     @Override
     public void pullStatusError(io.nats.client.Connection conn, JetStreamSubscription sub, Status status) {
-        log.debugf("Pull status error with status: %s", status);
+        log.warnf("Pull status error with status: %s", status);
     }
 }
