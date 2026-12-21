@@ -28,7 +28,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.consumer.api.Consumer;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.AcknowledgeMetadata;
+import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.Headers;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.Message;
+import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.MessageHeaders;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.MessageMetadata;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.Metadata;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.PublishHeaders;
@@ -86,6 +88,42 @@ public class ClientExtensionTest {
         assertThat(received.getPayload()).isEqualTo("hello");
         assertThat(received.getMetadata(MessageMetadata.class).orElseThrow().streamSequence())
                 .isEqualTo(acknowledgement.sequenceNumber());
+        Uni.createFrom().completionStage(received.ack()).await().atMost(TIMEOUT);
+    }
+
+    @Test
+    void publishAndReceiveByteArrayPayload() {
+        final var raw = new byte[] { 0, 1, 2, (byte) 0xff };
+        client.publish(Message.of(raw), "client-test", "client-test.payload").await().atMost(TIMEOUT);
+
+        final Message<Object> received = client.next("client-test", "client-payload-consumer", TIMEOUT)
+                .await().atMost(TIMEOUT);
+        assertThat(received.getPayload()).isEqualTo(raw);
+        assertThat(received.getMetadata(MessageHeaders.class).orElseThrow())
+                .doesNotContainKey(Headers.MESSAGE_TYPE_HEADER);
+        Uni.createFrom().completionStage(received.ack()).await().atMost(TIMEOUT);
+    }
+
+    @Test
+    void receiveByteArrayPayloadWithByteArrayTypeHeader() {
+        final var raw = new byte[] { 0, 1, 2, (byte) 0xff };
+        final var headers = PublishHeaders.of();
+        headers.setPayloadType(byte[].class);
+        client.publish(Message.of(raw, Metadata.of(headers)), "client-test", "client-test.payload").await().atMost(TIMEOUT);
+
+        final Message<Object> received = client.next("client-test", "client-payload-consumer", TIMEOUT)
+                .await().atMost(TIMEOUT);
+        assertThat(received.getPayload()).isEqualTo(raw);
+        Uni.createFrom().completionStage(received.ack()).await().atMost(TIMEOUT);
+    }
+
+    @Test
+    void publishAndReceiveArrayPayload() {
+        client.publish(Message.of(new String[] { "a", "b" }), "client-test", "client-test.payload").await().atMost(TIMEOUT);
+
+        final Message<Object> received = client.next("client-test", "client-payload-consumer", TIMEOUT)
+                .await().atMost(TIMEOUT);
+        assertThat(received.getPayload()).isEqualTo(new String[] { "a", "b" });
         Uni.createFrom().completionStage(received.ack()).await().atMost(TIMEOUT);
     }
 
