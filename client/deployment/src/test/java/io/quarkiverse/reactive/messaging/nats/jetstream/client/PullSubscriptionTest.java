@@ -23,6 +23,7 @@ import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.Message;
 import io.quarkus.test.QuarkusExtensionTest;
 import io.smallrye.mutiny.Multi;
 import io.smallrye.mutiny.Uni;
+import io.smallrye.mutiny.infrastructure.Infrastructure;
 import io.smallrye.mutiny.subscription.Cancellable;
 
 /**
@@ -78,6 +79,40 @@ public class PullSubscriptionTest {
         }
 
         Awaitility.await().atMost(TIMEOUT).until(() -> subscriptions() == baseline);
+    }
+
+    /**
+     * Cancelling the stream unsubscribes the subscription before the cancellation reaches the pending pull, which then
+     * fails: that failure must not be reported as an error, since nobody is left to receive it.
+     */
+    @Test
+    void cancellingPendingPullDropsNoFailure() throws Exception {
+        final var subject = addConsumer("cancelled-pending-pull");
+        final var baseline = subscriptions();
+        final var dropped = new CopyOnWriteArrayList<Throwable>();
+        Infrastructure.setDroppedExceptionHandler(dropped::add);
+        try {
+            for (int i = 0; i < 5; i++) {
+                final var received = new CopyOnWriteArrayList<Data>();
+                // a long pull timeout, so the next pull is still waiting when the stream is cancelled
+                final var subscription = subscribe(
+                        client.subscribe("client-test", "cancelled-pending-pull", TIMEOUT, 10, Data.class), received,
+                        new AtomicReference<>());
+                try {
+                    final var expected = new Data("pending-" + i);
+                    client.publish(Message.of(expected), "client-test", subject).await().atMost(TIMEOUT);
+                    Awaitility.await().atMost(TIMEOUT).until(() -> received.contains(expected));
+                } finally {
+                    subscription.cancel();
+                }
+                Awaitility.await().atMost(TIMEOUT).until(() -> subscriptions() == baseline);
+            }
+            // the pending pull fails on its own worker thread right after the unsubscribe
+            Thread.sleep(PULL_TIMEOUT.toMillis());
+            assertThat(dropped).isEmpty();
+        } finally {
+            Infrastructure.resetDroppedExceptionHandler();
+        }
     }
 
     @Test
