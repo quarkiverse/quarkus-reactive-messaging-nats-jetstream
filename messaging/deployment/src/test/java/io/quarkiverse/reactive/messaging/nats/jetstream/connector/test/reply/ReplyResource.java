@@ -20,6 +20,7 @@ import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.Metadata;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.PublishHeaders;
 import io.quarkiverse.reactive.messaging.nats.jetstream.connector.reply.RequestReply;
 import io.quarkiverse.reactive.messaging.nats.jetstream.connector.reply.TimeoutException;
+import io.smallrye.mutiny.Uni;
 
 @ApplicationScoped
 @Path("/rr")
@@ -58,6 +59,14 @@ public class ReplyResource {
     RequestReply<String, String> requestorMissing;
 
     @Inject
+    @Channel("requests-el")
+    RequestReply<String, String> requestorEventLoop;
+
+    @Inject
+    @Channel("requests-retry")
+    RequestReply<String, String> requestorRetry;
+
+    @Inject
     Client client;
 
     @POST
@@ -70,6 +79,43 @@ public class ReplyResource {
     @Path("/b/{value}")
     public Object b(@PathParam("value") final String value) {
         return invoke(requestorB, value);
+    }
+
+    /**
+     * Non-blocking endpoint: the request is subscribed on the Vert.x event loop.
+     */
+    @POST
+    @Path("/event-loop/{value}")
+    public Uni<String> eventLoop(@PathParam("value") final String value) {
+        return requestorEventLoop.request(value);
+    }
+
+    /**
+     * Retries a timed-out request once; the retry replier ignores the first request it receives.
+     */
+    @POST
+    @Path("/retry/{value}")
+    public Object retry(@PathParam("value") final String value) {
+        try {
+            return requestorRetry.request(value)
+                    .onFailure(TimeoutException.class).retry().atMost(1)
+                    .await().atMost(BOUND);
+        } catch (RuntimeException e) {
+            final var body = new LinkedHashMap<String, Object>();
+            body.put("exception", e.getClass().getSimpleName());
+            body.put("message", String.valueOf(e.getMessage()));
+            return Response.serverError().entity(body).build();
+        }
+    }
+
+    /**
+     * Creates a request without subscribing to it.
+     */
+    @POST
+    @Path("/unsubscribed")
+    public Map<String, Integer> unsubscribed() {
+        requestorRetry.request("never-sent");
+        return Map.of("pending", requestorRetry.getPendingReplies().size());
     }
 
     @POST
