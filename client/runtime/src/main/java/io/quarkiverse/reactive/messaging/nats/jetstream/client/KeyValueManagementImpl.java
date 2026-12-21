@@ -20,7 +20,7 @@ class KeyValueManagementImpl implements KeyValueManagement {
 
     @Override
     public @NonNull Uni<Void> addIfAbsent(@NonNull final KeyValueConfiguration configuration) {
-        return bucketNames()
+        return listBucketNames()
                 .onItem().transformToUni(bucketNames -> {
                     if (!bucketNames.contains(configuration.bucketName())) {
                         return add(configuration);
@@ -35,11 +35,15 @@ class KeyValueManagementImpl implements KeyValueManagement {
 
     @Override
     public @NonNull Uni<List<String>> bucketNames() {
-        return keyValueManagement()
-                .chain(keyValueManagement -> Uni.createFrom().item(Unchecked.supplier(keyValueManagement::getBucketNames)))
+        return listBucketNames()
                 .onFailure().transform(KeyValueManagementException::new)
                 .runSubscriptionOn(threadPool())
                 .emitOn(this::runOnContext);
+    }
+
+    private @NonNull Uni<List<String>> listBucketNames() {
+        return keyValueManagement()
+                .chain(keyValueManagement -> Uni.createFrom().item(Unchecked.supplier(keyValueManagement::getBucketNames)));
     }
 
     private @NonNull Uni<Void> add(@NonNull final KeyValueConfiguration configuration) {

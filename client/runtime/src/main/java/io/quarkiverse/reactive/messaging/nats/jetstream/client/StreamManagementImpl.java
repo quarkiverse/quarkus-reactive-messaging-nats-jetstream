@@ -63,7 +63,7 @@ class StreamManagementImpl implements StreamManagement {
 
     @Override
     public @NonNull Uni<Stream> addSubject(@NonNull final String stream, @NonNull final String subject) {
-        return stream(stream)
+        return streamInfo(stream)
                 .chain(streamInfo -> addSubject(streamInfo, subject))
                 .onFailure().transform(StreamManagementException::new)
                 .runSubscriptionOn(threadPool())
@@ -72,7 +72,7 @@ class StreamManagementImpl implements StreamManagement {
 
     @Override
     public @NonNull Uni<Stream> removeSubject(@NonNull final String stream, @NonNull final String subject) {
-        return stream(stream)
+        return streamInfo(stream)
                 .chain(streamInfo -> removeSubject(streamInfo, subject))
                 .onFailure().transform(StreamManagementException::new)
                 .runSubscriptionOn(threadPool())
@@ -83,7 +83,7 @@ class StreamManagementImpl implements StreamManagement {
     public @NonNull Uni<Stream> addIfAbsent(@NonNull StreamConfiguration configuration) {
         return streamNames().chain(streamNames -> {
             if (streamNames.contains(configuration.name())) {
-                return stream(configuration.name());
+                return streamInfo(configuration.name());
             } else {
                 return addStream(configuration);
             }
@@ -105,10 +105,7 @@ class StreamManagementImpl implements StreamManagement {
 
     @Override
     public @NonNull Uni<Stream> stream(@NonNull final String stream) {
-        return jetStreamManagement()
-                .chain(jetStreamManagement -> Uni.createFrom()
-                        .item(Unchecked.supplier(() -> jetStreamManagement.getStreamInfo(stream))))
-                .onItem().ifNotNull().transform(Stream::of)
+        return streamInfo(stream)
                 .onFailure().transform(StreamManagementException::new)
                 .runSubscriptionOn(threadPool())
                 .emitOn(this::runOnContext);
@@ -132,6 +129,13 @@ class StreamManagementImpl implements StreamManagement {
                 .map(NativeJetStreamManagement::of);
     }
 
+    private @NonNull Uni<Stream> streamInfo(@NonNull final String stream) {
+        return jetStreamManagement()
+                .chain(jetStreamManagement -> Uni.createFrom()
+                        .item(Unchecked.supplier(() -> jetStreamManagement.getStreamInfo(stream))))
+                .onItem().ifNotNull().transform(Stream::of);
+    }
+
     private @NonNull Uni<Set<String>> streamNames() {
         return jetStreamManagement()
                 .chain(jetStreamManagement -> Uni.createFrom().item(Unchecked.supplier(jetStreamManagement::getStreamNames)))
@@ -153,7 +157,7 @@ class StreamManagementImpl implements StreamManagement {
     }
 
     private @NonNull Uni<Stream> addSubject(@NonNull final Stream stream, @NonNull final String subject) {
-        if (stream.streamState().subjects().stream().anyMatch(streamSubject -> streamSubject.name().equals(subject))) {
+        if (stream.configuration().subjects().contains(subject)) {
             return Uni.createFrom().item(stream);
         } else {
             final var subjects = new ArrayList<>(stream.configuration().subjects());
@@ -164,7 +168,9 @@ class StreamManagementImpl implements StreamManagement {
 
     private @NonNull Uni<Stream> removeSubject(@NonNull final Stream stream, @NonNull final String subject) {
         final var subjects = new ArrayList<>(stream.configuration().subjects());
-        subjects.remove(subject);
+        if (!subjects.removeIf(subject::equals)) {
+            return Uni.createFrom().item(stream);
+        }
         return updateStream(StreamConfiguration.of(stream.configuration(), subjects));
     }
 
