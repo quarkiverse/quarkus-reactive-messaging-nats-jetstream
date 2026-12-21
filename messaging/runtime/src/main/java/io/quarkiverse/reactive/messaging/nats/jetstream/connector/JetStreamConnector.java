@@ -8,6 +8,8 @@ import java.util.concurrent.Flow;
 
 import jakarta.annotation.PreDestroy;
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.event.Observes;
+import jakarta.enterprise.event.Reception;
 import jakarta.enterprise.inject.Any;
 import jakarta.enterprise.inject.Instance;
 
@@ -21,6 +23,7 @@ import io.quarkiverse.reactive.messaging.nats.jetstream.connector.processors.Mes
 import io.quarkiverse.reactive.messaging.nats.jetstream.connector.processors.MessagePublisherProcessorFactory;
 import io.quarkiverse.reactive.messaging.nats.jetstream.connector.processors.MessageSubscriberProcessor;
 import io.quarkiverse.reactive.messaging.nats.jetstream.connector.processors.MessageSubscriberProcessorFactory;
+import io.quarkus.runtime.ShutdownEvent;
 import io.smallrye.reactive.messaging.annotations.ConnectorAttribute;
 import io.smallrye.reactive.messaging.connector.InboundConnector;
 import io.smallrye.reactive.messaging.connector.OutboundConnector;
@@ -120,15 +123,29 @@ public class JetStreamConnector implements InboundConnector, OutboundConnector, 
         return builder.build();
     }
 
+    /**
+     * Stops the incoming channels as soon as the application starts shutting down, before any bean is destroyed: the
+     * connection of the client may be closed before the processor beans are destroyed, and a processor that is not
+     * stopped yet reports the subscription that the closed connection ends as an error. Outgoing channels are left
+     * running, so a message the application still sends while shutting down is published.
+     */
+    void stopIncomingChannelsOnShutdown(@Observes(notifyObserver = Reception.IF_EXISTS) ShutdownEvent event) {
+        processors.stream()
+                .filter(MessagePublisherProcessor.class::isInstance)
+                .forEach(JetStreamConnector::stop);
+    }
+
     @PreDestroy
     void stopUnmanagedProcessors() {
-        unmanagedProcessors.forEach(processor -> {
-            if (processor instanceof MessagePublisherProcessor<?> publisherProcessor) {
-                publisherProcessor.stop();
-            } else if (processor instanceof MessageSubscriberProcessor<?> subscriberProcessor) {
-                subscriberProcessor.stop();
-            }
-        });
+        unmanagedProcessors.forEach(JetStreamConnector::stop);
+    }
+
+    private static void stop(MessageProcessor processor) {
+        if (processor instanceof MessagePublisherProcessor<?> publisherProcessor) {
+            publisherProcessor.stop();
+        } else if (processor instanceof MessageSubscriberProcessor<?> subscriberProcessor) {
+            subscriberProcessor.stop();
+        }
     }
 
     private <T extends MessageProcessor> T unmanaged(T processor) {

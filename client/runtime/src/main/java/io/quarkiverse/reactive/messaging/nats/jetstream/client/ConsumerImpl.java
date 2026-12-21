@@ -208,7 +208,10 @@ class ConsumerImpl implements Consumer {
         return Multi.createFrom()
                 .resourceFromUni(() -> Uni.createFrom().item(Unchecked.supplier(() -> bind(stream, consumer)))
                         .runSubscriptionOn(executor), streamer)
-                .withFinalizer((PullSubscription subscription) -> unsubscribe(subscription.subscription()));
+                .withFinalizer((PullSubscription subscription) -> {
+                    subscription.release();
+                    unsubscribe(subscription.subscription());
+                });
     }
 
     @SuppressWarnings("resource")
@@ -286,9 +289,13 @@ class ConsumerImpl implements Consumer {
                 }
                 emitter.complete();
             } catch (Exception failure) {
-                // once cancelled, the subscription is unsubscribed, which fails a pending pull: nobody is left to tell.
-                // Otherwise, a closed connection fails too, so the subscriber can retry instead of pulling forever
-                if (!emitter.isCancelled()) {
+                // once the stream is cancelled, its finalizer unsubscribes the subscription, which fails a pending pull:
+                // nobody is left to tell, and the finalizer may run before the cancellation reaches this emitter, which
+                // would then drop the failure as an error. Otherwise, a closed connection fails too, so the subscriber
+                // can retry instead of pulling forever
+                if (emitter.isCancelled() || subscription.released()) {
+                    log.debugf(failure, "Pull ended after the subscription was released: %s", failure.getMessage());
+                } else {
                     emitter.fail(failure);
                 }
             }
@@ -372,7 +379,36 @@ class ConsumerImpl implements Consumer {
         return connection;
     }
 
-    private record PullSubscription(@NonNull NativeSubscription subscription, @NonNull ConsumerConfiguration configuration) {
+    private static final class PullSubscription {
+        private final NativeSubscription subscription;
+        private final ConsumerConfiguration configuration;
+        private volatile boolean released;
+
+        private PullSubscription(@NonNull NativeSubscription subscription, @NonNull ConsumerConfiguration configuration) {
+            this.subscription = subscription;
+            this.configuration = configuration;
+        }
+
+        @NonNull
+        NativeSubscription subscription() {
+            return subscription;
+        }
+
+        @NonNull
+        ConsumerConfiguration configuration() {
+            return configuration;
+        }
+
+        /**
+         * Marks the subscription as being unsubscribed by its stream's finalizer, so a pull it fails is not reported
+         */
+        void release() {
+            released = true;
+        }
+
+        boolean released() {
+            return released;
+        }
     }
 
     private void runOnContext(@NonNull Runnable action) {
