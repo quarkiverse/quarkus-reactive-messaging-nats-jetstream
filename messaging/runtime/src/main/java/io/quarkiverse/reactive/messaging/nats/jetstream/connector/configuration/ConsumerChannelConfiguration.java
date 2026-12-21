@@ -30,7 +30,7 @@ public interface ConsumerChannelConfiguration extends ChannelConfiguration {
      * @return an {@code Optional} containing the payload type as a {@code Class<?>}, or empty if unspecified.
      */
     @NonNull
-    <T> Optional<Class<T>> payloadType();
+    Optional<Class<?>> payloadType();
 
     /**
      * Retrieves the batch size configuration for the consumer channel.

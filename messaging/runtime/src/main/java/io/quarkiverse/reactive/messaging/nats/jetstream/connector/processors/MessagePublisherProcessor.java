@@ -67,13 +67,21 @@ public class MessagePublisherProcessor<T> implements MessageProcessor {
         }))
                 .onItem().invoke(() -> log.debugf("Received message from channel: %s", channelConfiguration.name()))
                 .onFailure().invoke(failure -> {
-                    log.errorf(failure, "An error occurred with message: %s", failure.getMessage());
+                    if (stopped) {
+                        // on shutdown the connection is closed under the subscription, which is expected
+                        log.debugf(failure, "Subscription of stopped channel %s ended: %s", channelConfiguration.name(),
+                                failure.getMessage());
+                    } else {
+                        log.errorf(failure, "An error occurred with message: %s", failure.getMessage());
+                    }
                     health.set(new Health(false,
                             String.format("Publish processor unhealthy for channel: %s", channelConfiguration.name())));
                 })
                 .onFailure().retry().when(failures -> failures.onItem().transformToUniAndConcatenate(
                         failure -> stopped ? Uni.createFrom().failure(failure)
-                                : Uni.createFrom().item(failure).onItem().delayIt().by(retryBackoff.next())));
+                                : Uni.createFrom().item(failure).onItem().delayIt().by(retryBackoff.next())))
+                // a stopped channel ends instead of handing the failure to the application method
+                .onFailure(failure -> stopped).recoverWithCompletion();
 
     }
 
@@ -89,11 +97,21 @@ public class MessagePublisherProcessor<T> implements MessageProcessor {
     }
 
     private Multi<Message<T>> subscribe() {
-        return channelConfiguration.<T> payloadType()
+        return channelConfiguration.payloadType()
+                .map(MessagePublisherProcessor::<T> payloadClass)
                 .map(payloadType -> client.subscribe(channelConfiguration.stream(), channelConfiguration.getConsumer(),
                         channelConfiguration.timeout(), channelConfiguration.batchSize(), payloadType))
                 .orElseGet(() -> client.<T> subscribe(channelConfiguration.stream(), channelConfiguration.getConsumer(),
                         channelConfiguration.timeout(), channelConfiguration.batchSize()))
                 .map(Messages::incoming);
+    }
+
+    /**
+     * The payload type is configured per channel, so nothing checks that it matches the payload type of the channel's
+     * {@code @Incoming} method: like the deserialized payload itself, it is taken on trust.
+     */
+    @SuppressWarnings("unchecked")
+    private static <T> Class<T> payloadClass(Class<?> payloadType) {
+        return (Class<T>) payloadType;
     }
 }

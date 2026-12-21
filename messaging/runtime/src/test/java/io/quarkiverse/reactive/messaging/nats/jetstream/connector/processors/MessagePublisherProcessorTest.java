@@ -146,7 +146,8 @@ class MessagePublisherProcessorTest {
             processor.stop();
             emitter.get().fail(new IOException("Disconnected"));
 
-            subscriber.awaitFailure(Duration.ofSeconds(5)).assertFailedWith(IOException.class, "Disconnected");
+            // the channel ends instead of handing the failure of a shutdown to the application method
+            subscriber.awaitCompletion(Duration.ofSeconds(5));
             assertThat(attempts.get()).isEqualTo(1);
             assertThat(processor.health().healthy()).isFalse();
         } finally {
