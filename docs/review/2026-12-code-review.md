@@ -101,7 +101,7 @@ Paths are abbreviated:
 
 ### 2.1 Defaults aligned with NATS
 
-- [ ] Consumers created from config: `durable=true`.
+- [ ] Consumers created from config: `durable=true`; keep the startup warning for a consumer that sets `durable=false` explicitly.
 - [ ] Streams: `retention-policy=Limits`.
 - [ ] KV stores: `max-history-per-key=1`.
 - [ ] Migration notes for all three.
@@ -114,11 +114,13 @@ Paths are abbreviated:
 - [ ] Remove `connection.error-listener` and `sealed`.
 - [ ] Remove the redundant `Mirror`/`Source` `name` vs `source-name` pair.
 - [ ] Use `Duration` for channel `timeout`, `retry-backoff` and `reply.*`.
+- [ ] `Client.publish` fails its Uni after nacking a failed publish instead of succeeding, and does not nack a message whose `ack()` threw. `CR/PublisherImpl.java:45-49`
+- [ ] A `String` payload is written and read as raw UTF-8 instead of a quoted JSON string (wire format change).
 - [ ] Make `RequestReplyImpl`, `RequestReplyFactory` and `Messages` non-public; stop exposing `PendingReply`'s `CompletableFuture`; rename `reply.TimeoutException`; return a failed Uni instead of throwing from `request()`.
 
 ### 2.3 Behaviour
 
-- [ ] `addIfAbsent` reconciles existing resources behind a `reconcile` flag: update fields that can change, and fail on immutable ones.
+- [ ] `addIfAbsent` reconciles existing resources behind a per-datasource `quarkus.messaging.nats[.<datasource>].reconcile` flag (default `false`, which keeps the drift warning): update fields that can change, and fail startup on an immutable one, naming the resource and the field.
 - [ ] Stop routing every result through one per-Client Vert.x context: deliver on the caller's context when there is one, otherwise don't hop.
 
 ### 2.4 Connector structure
@@ -126,4 +128,33 @@ Paths are abbreviated:
 - [ ] Rename to `IncomingChannelProcessor`/`OutgoingChannelProcessor` and `IncomingChannelConfiguration`/`OutgoingChannelConfiguration`.
 - [ ] Pull health, stop and readiness into one abstract base; one factory and one bean creator.
 - [ ] Add `stop()` to `MessageProcessor`, so `MessageProcessorBeanDestroyer` no longer needs `instanceof`.
-- [ ] Health doesn't create processor beans; a processor that fails to build is DOWN for its channel instead of failing the whole endpoint.
+- [ ] A processor that fails to build is DOWN for its channel instead of failing the whole endpoint. (Health not creating processor beans moved to 3.1.)
+
+---
+
+## Part 3: Follow-up review, 21 December 2026
+
+A second review of `main` (4.0.2), checked against `review-fixes`. Findings already fixed there are not repeated. Part 2 above was updated with this session's breaking decisions: `Client.publish` failing, raw `String` payloads, the scope of the `reconcile` flag, and keeping the warning for explicit `durable=false`.
+
+### 3.1 `release/4.0.x`: bugs
+
+- [ ] **Lost nak on a cancelled pull**: `fetch` naks a message taken after cancellation with `nak()`, but the release finalizer may already have unsubscribed, so the nak fails and the message waits out ack-wait. Use `nakUnbound`. `CR/ConsumerImpl.java:424-428`
+- [ ] **Consumer worker threads keep the JVM alive**: `ConsumerWorkerThread` is non-daemon and only `onTermination` shuts its executor down. Make it daemon and let `Client.close()` shut down the executors it still tracks. `CR/consumer/ConsumerWorkerThread.java:9`, `CR/ConsumerImpl.java:183-196`
+- [ ] **Outgoing verification backoff has no cap**: `MessageSubscriberProcessor.verify()` uses `withBackOff(initial)`. Cap it with `retry-max-backoff` as on incoming channels. `MR/processors/MessageSubscriberProcessor.java:167`
+- [ ] **`removeSubject` always updates the stream**, even when the subject is absent. `CR/StreamManagementImpl.java:211`
+- [ ] **Resource initialization order**: consumers are created before **Key-value stores** and **Object stores**, so a consumer on a `KV_`/`OBJ_` backing stream fails. Create the stores first. `CR/JetStreamResourceInitializer.java:65-66`
+- [ ] **Health creates processors that never started**: `JetStreamConnector` iterates every processor bean, so disabled or unwired channels report DOWN. Report only the processors handed out by `getPublisher()`/`getSubscriber()`. `MR/JetStreamConnector.java:117-122`
+- [ ] **Typed `byte[]` receive is broken**: `toBytes` writes raw bytes, but `readValue(bytes, byte[].class)` expects base64 JSON. Pass `byte[]` through raw on both sides. `CR/message/JacksonSerializer.java:14`
+- [ ] **Dev Services detection**: misses `connection.servers[0]=` and the `default.` alias, and injects `nats://` when TLS is configured. (Dev Services for named **Datasources** is out of scope.) `client/deployment/.../JetStreamDevServicesProcessor.java:73,93,113`
+- [ ] **Request/reply nits**: the emitter buffer is hard-coded to 1024 instead of `defaultBufferSize`; `containsKey` + `get` is a double lookup; `UuidCorrelationIdHandler` checks a regex and `UUID.fromString`. `MR/reply/RequestReplyImpl.java:62,149,157`, `MR/reply/UuidCorrelationIdHandler.java:34`
+- [ ] **Docs**: a message that is never acked keeps its process span open, and push delivery buffers while the downstream is slow; both are bounded by `max-ack-pending`. Document it instead of adding an overflow strategy.
+
+### 3.2 `release/4.0.x`: optimizations
+
+- [ ] `next()` calls `getConsumerContext` (a server round trip) on every call; cache the context per stream and consumer, and cache `connection.jetStream()`. `CR/ConsumerImpl.java:285-290,625-628`
+- [ ] Every **Key-value store** and **Object store** operation rebuilds its jnats handle, which costs an extra STREAM.INFO. Memoize it. `CR/KeyValueImpl.java:208`, `CR/ObjectStoreImpl.java:176`
+- [ ] `consumers()` makes N+1 calls; use one `getConsumers`. `CR/ConsumerManagementImpl.java:93`
+- [ ] `Mappers.getMapper` is called per invocation at 41 call sites; hold mappers in `static final` fields.
+- [ ] Consumer metadata is set twice. `CR/consumer/configuration/ConsumerConfigurationMapper.java:67,91`
+- [ ] A new `Health` is allocated for every successful publish; set it only when the state changes. `MR/processors/MessageSubscriberProcessor.java:84`
+
