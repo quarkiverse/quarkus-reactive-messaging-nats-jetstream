@@ -8,7 +8,6 @@ import org.jspecify.annotations.NonNull;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.connection.ConnectionExecutor;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.connection.HeartbeatAlarms;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.connection.NativeConnection;
-import io.quarkiverse.reactive.messaging.nats.jetstream.client.consumer.Consumer;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.consumer.ConsumerManagement;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.consumer.ReceiveFailureHandler;
 import io.quarkiverse.reactive.messaging.nats.jetstream.client.message.Message;
@@ -32,7 +31,7 @@ class ClientImpl implements Client {
     private final ConnectionExecutor connectionExecutor;
     private final Duration drainTimeout;
     private final Publisher publisher;
-    private final Consumer consumer;
+    private final ConsumerImpl consumer;
     private final StreamManagement streamManagement;
     private final KeyValueManagement keyValueManagement;
     private final ObjectStoreManagement objectStoreManagement;
@@ -188,8 +187,8 @@ class ClientImpl implements Client {
      * fetches, acknowledgements) is given at most half of the drain timeout to finish; the pool keeps accepting work
      * meanwhile, and during the connection drain, so that messages in flight can still be acknowledged. Then the
      * connection is drained with the rest of the drain timeout, so messages in flight are delivered, and closed. The
-     * connection executor stops next, once the reader and writer loops have delivered their last message, and the
-     * client's thread pool last.
+     * worker threads of pull subscriptions that were never cancelled stop next, then the connection executor, once
+     * the reader and writer loops have delivered their last message, and the client's thread pool last.
      */
     @Override
     public void close() throws Exception {
@@ -204,6 +203,7 @@ class ClientImpl implements Client {
                 connection.close();
             }
         } finally {
+            consumer.close();
             connectionExecutor.close();
             threadPool.close();
         }

@@ -198,6 +198,27 @@ public class SubscriptionReleaseTest {
         }
     }
 
+    @Test
+    void closingTheClientStopsTheWorkersOfSubscriptionsNeverCancelled() throws Exception {
+        final var workersBefore = consumerWorkers();
+        final var client = secondClients.create();
+        try {
+            final var consumer = addConsumer(client, subject());
+            client.<String> subscribe(STREAM, consumer, FETCH_TIMEOUT, 10, String.class)
+                    .subscribe().with(Message::ack, failure -> {
+                    });
+            Awaitility.await().atMost(TIMEOUT).until(() -> consumerWorkers().size() > workersBefore.size());
+            assertThat(Thread.getAllStackTraces().keySet().stream()
+                    .filter(thread -> thread.getName().startsWith("consumer-worker-"))
+                    .filter(thread -> !workersBefore.contains(thread.getName())))
+                    .allMatch(Thread::isDaemon);
+        } finally {
+            client.close();
+        }
+
+        Awaitility.await().atMost(TIMEOUT).untilAsserted(() -> assertThat(consumerWorkers()).isSubsetOf(workersBefore));
+    }
+
     private static String subject() {
         return "release." + UUID.randomUUID();
     }

@@ -7,5 +7,7 @@ public class ConsumerWorkerThread extends Thread {
 
     public ConsumerWorkerThread(Runnable task) {
         super(task, "consumer-worker-" + threadCount.incrementAndGet());
+        // a pull subscription that is never cancelled must not keep the JVM alive
+        setDaemon(true);
     }
 }

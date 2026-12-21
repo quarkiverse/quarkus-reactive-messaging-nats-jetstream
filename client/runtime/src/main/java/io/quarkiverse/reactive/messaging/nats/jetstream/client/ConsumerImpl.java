@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -41,6 +42,7 @@ class ConsumerImpl implements Consumer {
     private final Tracer receiveTracer;
     private final Tracer processTracer;
     private final HeartbeatAlarms heartbeatAlarms;
+    private final Set<ExecutorService> workers = ConcurrentHashMap.newKeySet();
 
     ConsumerImpl(@NonNull final NativeConnection connection,
             @NonNull final Context context,
@@ -182,6 +184,7 @@ class ConsumerImpl implements Consumer {
         // the worker thread is created per subscription, so the result can be retried and subscribed to again
         return Multi.createFrom().deferred(() -> {
             final var executorService = Executors.newSingleThreadExecutor(ConsumerWorkerThread::new);
+            workers.add(executorService);
             final var undelivered = new Undelivered();
             final var messages = pullSubscription(subscription(stream, consumer).runSubscriptionOn(executorService),
                     undelivered,
@@ -192,8 +195,20 @@ class ConsumerImpl implements Consumer {
                             .transformToMultiAndConcatenate(v -> fetch(subscription, timeout, batchSize, undelivered)));
             return undelivered.track(receive(messages, processTracer, deserializer, undelivered.settling(onFailure))
                     .emitOn(this::runOnContext))
-                    .onTermination().invoke(executorService::shutdown);
+                    .onTermination().invoke(() -> {
+                        workers.remove(executorService);
+                        executorService.shutdown();
+                    });
         });
+    }
+
+    /**
+     * Stops the worker threads of the pull subscriptions that were not cancelled before the client closed. Called by
+     * the client once its connection is closed, which ends their fetch loops.
+     */
+    void close() {
+        workers.forEach(ExecutorService::shutdownNow);
+        workers.clear();
     }
 
     private <T> @NonNull Multi<Message<T>> subscribe(@NonNull final String stream,
@@ -424,7 +439,8 @@ class ConsumerImpl implements Consumer {
                 while (!emitter.isCancelled() && iterator.hasNext()) {
                     final var message = iterator.next();
                     if (emitter.isCancelled()) {
-                        nak(message);
+                        // the release of the cancelled receive may already have unsubscribed, which unbinds the message
+                        nakUnbound(message);
                         return;
                     }
                     undelivered.taken(message);
@@ -444,14 +460,6 @@ class ConsumerImpl implements Consumer {
                 }
             }
         });
-    }
-
-    private static void nak(final io.nats.client.@NonNull Message message) {
-        try {
-            message.nak();
-        } catch (RuntimeException e) {
-            log.debugf(e, "Failed to nak a message of a cancelled fetch: %s", e.getMessage());
-        }
     }
 
     /**
