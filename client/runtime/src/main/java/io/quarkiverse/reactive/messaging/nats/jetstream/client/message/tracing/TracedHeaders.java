@@ -24,9 +24,15 @@ final class TracedHeaders {
 
     /**
      * The stream of a received message comes from its JetStream delivery metadata, which is always present; the
-     * stream header is only set by this extension's publisher and is the only source when publishing.
+     * stream header is only set by this extension's publisher and is the only source when publishing. A published
+     * message may still carry the delivery metadata of the message it was built from, which names another stream.
      */
-    static @NonNull Optional<String> stream(@NonNull Message<byte[]> message, @NonNull Headers headers) {
-        return message.getMetadata(MessageMetadata.class).map(MessageMetadata::stream).or(headers::stream);
+    static @NonNull Optional<String> stream(@NonNull Operation operation, @NonNull Message<byte[]> message,
+            @NonNull Headers headers) {
+        return switch (operation) {
+            case PUBLISH -> headers.stream();
+            case RECEIVE, PROCESS -> message.getMetadata(MessageMetadata.class).map(MessageMetadata::stream)
+                    .or(headers::stream);
+        };
     }
 }
