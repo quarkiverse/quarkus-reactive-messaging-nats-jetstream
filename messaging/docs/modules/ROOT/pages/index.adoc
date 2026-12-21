@@ -13,7 +13,7 @@ instead of this page. Upgrading from `3.38.0`? Follow the xref:migration.adoc[Mi
 
 == Installation
 
-If you want to use this extension, you need to add the `io.quarkiverse.reactivemessaging.nats-jetstream:quarkus-reactive-messaging-nats-jetstream` extension first to your build file.
+If you want to use this extension, you need to add the `io.quarkiverse.reactivemessaging.nats-jetstream:quarkus-messaging-nats-jetstream` extension first to your build file.
 
 For instance, with Maven, add the following dependency to your POM file:
 
@@ -337,8 +337,8 @@ class ObjectStoreResource {
 
 == Serializing Java Objects
 
-By default, Java objects are serialized using `java.io.*` streams. If either the `quarkus-jackson` or
-`quarkus-jsonb` dependency is present, objects are serialized as JSON instead.
+By default, Java objects are serialized as JSON with Jackson, using the `ObjectMapper` bean provided by
+`quarkus-jackson`, which the extension depends on. `byte[]` payloads are sent as is.
 
 To use a custom serializer, set the build-time property `quarkus.messaging.nats.serializer` to the
 fully-qualified class name of a class that implements
@@ -394,17 +394,16 @@ The stream, consumer, key-value store and object store configurations are all op
 [cols="4",options="header"]
 |======
 | Property Name | Description | Type | Default Value
-| quarkus.messaging.nats.connection.servers | A comma-separated list of URI's nats://\{host\}:\{port\} to use for establishing the initial connection to the NATS cluster. | String | nats://localhost:4222
+| quarkus.messaging.nats.connection.servers | A comma-separated list of URI's nats://\{host\}:\{port\} to use for establishing the initial connection to the NATS cluster. Required, unless Dev Services starts a NATS server and sets it. | String |
 | quarkus.messaging.nats.connection.username | The username to connect to the NATS server | String |
 | quarkus.messaging.nats.connection.password | The password to connect to the NATS server | String |
 | quarkus.messaging.nats.connection.token | The token to connect to the NATS server | String |
 | quarkus.messaging.nats.connection.credential-path | The path to the credentials file to connect to the NATS server | String |
-| quarkus.messaging.nats.connection.connection-timeout | The connection timeout | Duration |
+| quarkus.messaging.nats.connection.timeout | The connection timeout | Duration |
 | quarkus.messaging.nats.connection.error-listener | The classname for the error listener | String |
 | quarkus.messaging.nats.connection.buffer-size | The size in bytes to make buffers for connections | Integer |
 | quarkus.messaging.nats.connection.tls-algorithm | The TLS algorithm | String |
-| quarkus.messaging.nats.connection.connection-attempts | The maximum number of attempts to attempt to re-connect to NATS | Integer | -1 (unlimited)
-| quarkus.messaging.nats.connection.connection-backoff | Back-off delay between to attempt to re-connect to NATS | Duration | 1s
+| quarkus.messaging.nats.connection.maximum-reconnects | The maximum number of attempts to re-connect to NATS | Integer | -1 (unlimited)
 | quarkus.messaging.nats.connection.tls-configuration-name | The name of the TLS configuration (bucket) used for client authentication in the TLS registry. The server hostname is verified against its certificate unless the TLS configuration sets `hostname-verification-algorithm=NONE` | String |
 | quarkus.messaging.nats.connection.inbox-prefix | Retrieves the optional inbox prefix used for communication. The inbox prefix allows customization of the subscriber's inbox name. | String |
 |======
@@ -597,7 +596,7 @@ Each entry in the `quarkus.messaging.nats.object-stores` map is created (if abse
 |======
 | Property Name | Description | Type | Default Value
 | quarkus.messaging.nats.devservices.port | Fixed port the dev service will listen to | Integer |
-| quarkus.messaging.nats.devservices.image-name | The image to use | String | nats:2.11
+| quarkus.messaging.nats.devservices.image-name | The image to use | String | nats:2.15
 | quarkus.messaging.nats.devservices.shared | Indicates if the NATS JetStream broker managed by Quarkus Dev Services is shared | Boolean | true
 | quarkus.messaging.nats.devservices.service-name | This property is used when you need multiple shared NATS JetStream brokers. | String | nats
 | quarkus.messaging.nats.devservices.enabled | If Dev Services for NATS JetStream has been explicitly enabled or disabled | Boolean | true
