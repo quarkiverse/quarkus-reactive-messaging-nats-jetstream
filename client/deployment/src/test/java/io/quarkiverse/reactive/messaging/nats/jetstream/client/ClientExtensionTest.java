@@ -7,10 +7,10 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.logging.Level;
 
@@ -276,12 +276,12 @@ public class ClientExtensionTest {
 
     @Test
     void publishAndConsumeMessages() {
-        var consumerConfiguration = new ClientConsumerConfiguration("client-pull-subscription", Set.of("client-data"));
+        var consumerConfiguration = new ClientConsumerConfiguration("client-consume-messages", Set.of("client-data"));
 
         client.consumerManagement("client-test").addIfAbsent(consumerConfiguration).await().atMost(TIMEOUT);
         var consumers = client.consumerManagement("client-test").consumers().map(Consumer::name).collect().asList().await()
                 .atMost(TIMEOUT);
-        assertThat(consumers).contains("client-pull-subscription");
+        assertThat(consumers).contains("client-consume-messages");
 
         var messages = List.of(Message.of(new Data("1")),
                 Message.of(new Data("2")),
@@ -289,15 +289,19 @@ public class ClientExtensionTest {
 
         messages.forEach(message -> client.publish(message, "client-test", "client-data").await().atMost(TIMEOUT));
 
-        final var consumed = new ArrayList<Message<Data>>();
-        client.<Data> subscribe("client-test", "client-pull-subscription", TIMEOUT, 3)
-                .onItem().invoke(consumed::add)
+        final var consumed = new CopyOnWriteArrayList<Data>();
+        final var subscription = client.<Data> subscribe("client-test", "client-consume-messages", TIMEOUT, 3)
+                .onItem().invoke(message -> consumed.add(message.getPayload()))
                 .onFailure().invoke(log::error)
                 .subscribe().with(
                         item -> log.infof("Consumed message: %s", item.getPayload()),
                         log::error);
-
-        Awaitility.await().atMost(TIMEOUT).until(() -> consumed.size() == 3);
+        try {
+            Awaitility.await().atMost(TIMEOUT)
+                    .untilAsserted(() -> assertThat(consumed).contains(new Data("1"), new Data("2"), new Data("3")));
+        } finally {
+            subscription.cancel();
+        }
     }
 
     @Test
