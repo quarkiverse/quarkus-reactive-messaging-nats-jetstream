@@ -134,6 +134,8 @@ class ConsumerImpl implements Consumer {
         final var consumerManagement = new ConsumerManagementImpl(stream, connection, context);
         return Uni.combine().all().unis(jetStream(), consumerManagement.consumer(consumer))
                 .asTuple()
+                // the consumer lookup emits on the event loop, and creating the dispatcher and binding are blocking
+                .emitOn(executorService)
                 .onItem()
                 .transformToMulti(tuple -> subscribe(stream, consumer, tuple.getItem1(), tuple.getItem2().configuration()))
                 .select().where(Objects::nonNull)
@@ -155,6 +157,8 @@ class ConsumerImpl implements Consumer {
         final var consumerManagement = new ConsumerManagementImpl(stream, connection, context);
         return Uni.combine().all().unis(jetStream(), consumerManagement.consumer(consumer))
                 .asTuple()
+                // the consumer lookup emits on the event loop, and creating the dispatcher and binding are blocking
+                .emitOn(executorService)
                 .onItem()
                 .transformToMulti(tuple -> subscribe(stream, consumer, tuple.getItem1(), tuple.getItem2().configuration()))
                 .select().where(Objects::nonNull)
